@@ -1,0 +1,81 @@
+// BMS/BME/BML/PMS chart loader — no SDL, no libnx, so it builds and tests on a PC.
+//
+// Scope for the first playable build: BGM channel (01), BPM changes (03/08),
+// measure length (02), note channels 11-19 and 51-59 (LN treated as notes),
+// STP (09) ignored, BGA ignored, #RANDOM upper branch only.
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace bms {
+
+// Lane index used by the player. -1 marks an unscored keysound (BGM channel).
+constexpr int kLaneNone = -1;
+constexpr int kLaneCount = 8;  // 7 keys + scratch
+
+struct Note {
+    double timeMs = 0.0;  // absolute position from chart start
+    int lane = kLaneNone; // kLaneNone for BGM, 0..7 otherwise
+    int wav = 0;          // 1-based #WAV index, 0 = silent
+    bool longNote = false;
+};
+
+struct BpmChange {
+    double timeMs = 0.0;
+    double bpm = 120.0;
+};
+
+struct Chart {
+    std::string path;   // full path of the .bms
+    std::string dir;    // directory containing it
+    std::string title;
+    std::string artist;
+    std::string genre;
+    std::string subtitle;
+    std::string stageFile;
+
+    double bpm = 130.0;  // initial BPM
+    int playLevel = 0;
+    int difficulty = 0;  // 0..5 (-1 for unknown is mapped to 0)
+    int rank = 3;
+    int player = 1;
+    int total = 0;
+    int base = 36;  // #BASE: 36 (0-9A-Z) or 62 (0-9A-Za-z)
+
+    std::vector<Note> notes;             // sorted by timeMs
+    std::vector<BpmChange> bpmChanges;   // sorted by timeMs, includes the initial one
+    std::vector<std::string> wavPaths;   // index 0 unused, 1-based like #WAVxx
+    double lengthMs = 0.0;               // end of the last measure
+    int scoredNoteCount = 0;             // notes with lane >= 0
+
+    // Keysound indices actually referenced, so the loader can skip unused files.
+    std::vector<int> usedWavs;
+};
+
+struct Entry {
+    std::string path;
+    std::string title;
+    std::string artist;
+    std::string genre;
+};
+
+// Parses one chart. Returns false and fills `error` on unrecoverable problems.
+bool parseFile(const std::string& path, Chart& out, std::string& error);
+
+// Parses chart text directly (used by tests).
+bool parseText(const std::string& text, const std::string& path, Chart& out, std::string& error);
+
+// Scans root (recursively, bounded depth) for *.bms/*.bme/*.bml/*.pms and reads
+// only the header of each so listing stays fast. Sorted by title.
+void scanFolder(const std::string& root, std::vector<Entry>& out, int maxDepth = 3);
+
+// Case-insensitive resolution of a #WAV path inside the chart directory.
+// Returns an empty string when nothing matches.
+std::string resolveKeysound(const Chart& chart, const std::string& declared);
+
+// Formats milliseconds as M:SS.mmm
+std::string formatTime(double ms);
+
+}  // namespace bms

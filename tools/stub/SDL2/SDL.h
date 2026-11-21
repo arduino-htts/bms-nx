@@ -1,0 +1,106 @@
+// Tiny SDL2 stand-in used only for host-side syntax checking of src/main.cpp
+// and src/font.cpp when SDL is not installed:
+//   g++ -fsyntax-only -std=c++17 -I tools/stub -I src src/main.cpp src/font.cpp
+// It is NOT a build path and implements nothing.
+#pragma once
+
+#include <cstdint>
+
+typedef uint8_t Uint8;
+typedef int32_t Sint32;
+typedef uint32_t Uint32;
+typedef Sint32 SDL_Keycode;
+
+struct SDL_Window;
+struct SDL_Renderer;
+struct SDL_GameController;
+
+struct SDL_Rect {
+    int x, y, w, h;
+};
+
+struct SDL_Keysym {
+    SDL_Keycode sym;
+};
+
+union SDL_Event {
+    Uint32 type;
+    struct {
+        SDL_Keysym keysym;
+    } key;
+    struct {
+        Uint8 button;
+    } cbutton;
+    struct {
+        Sint32 which;
+    } cdevice;
+};
+
+enum {
+    SDL_QUIT = 0x100,
+    SDL_KEYDOWN = 0x300,
+    SDL_CONTROLLERBUTTONDOWN = 0x650,
+    SDL_CONTROLLERDEVICEADDED = 0x653,
+    SDL_CONTROLLERDEVICEREMOVED = 0x654,
+};
+
+enum {
+    SDL_INIT_VIDEO = 0x20,
+    SDL_INIT_GAMECONTROLLER = 0x2000,
+};
+
+enum {
+    SDL_WINDOW_SHOWN = 0x4,
+};
+
+enum {
+    SDL_WINDOWPOS_CENTERED = 0x2FFF0000,
+};
+
+enum {
+    SDL_RENDERER_SOFTWARE = 1,
+    SDL_RENDERER_ACCELERATED = 2,
+};
+
+enum {
+    SDL_BLENDMODE_NONE = 0,
+    SDL_BLENDMODE_BLEND = 1,
+};
+
+enum {
+    SDLK_BACKSPACE = 8,
+    SDLK_RETURN = 13,
+    SDLK_ESCAPE = 27,
+    SDLK_SPACE = 32,
+    SDLK_q = 113,
+    SDLK_B = 98,
+    SDLK_UP = 1073741904,
+    SDLK_DOWN = 1073741905,
+};
+
+enum {
+    SDL_CONTROLLER_BUTTON_A = 0,
+    SDL_CONTROLLER_BUTTON_B = 1,
+    SDL_CONTROLLER_BUTTON_DPAD_UP = 11,
+    SDL_CONTROLLER_BUTTON_DPAD_DOWN = 12,
+    SDL_CONTROLLER_BUTTON_START = 6,
+};
+
+int SDL_Init(Uint32 flags);
+void SDL_Quit(void);
+const char* SDL_GetError(void);
+int SDL_NumJoysticks(void);
+int SDL_IsGameController(int index);
+SDL_GameController* SDL_GameControllerOpen(int index);
+void SDL_GameControllerClose(SDL_GameController* pad);
+SDL_Window* SDL_CreateWindow(const char* title, int x, int y, int w, int h, Uint32 flags);
+void SDL_DestroyWindow(SDL_Window* w);
+SDL_Renderer* SDL_CreateRenderer(SDL_Window* w, int index, Uint32 flags);
+void SDL_DestroyRenderer(SDL_Renderer* r);
+int SDL_SetRenderDrawColor(SDL_Renderer* r, Uint8 rr, Uint8 gg, Uint8 bb, Uint8 aa);
+int SDL_SetRenderDrawBlendMode(SDL_Renderer* r, int mode);
+int SDL_RenderClear(SDL_Renderer* r);
+int SDL_RenderFillRect(SDL_Renderer* r, const SDL_Rect* rect);
+void SDL_RenderPresent(SDL_Renderer* r);
+int SDL_PollEvent(SDL_Event* e);
+void SDL_Delay(Uint32 ms);

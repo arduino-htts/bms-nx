@@ -1,0 +1,188 @@
+﻿// Host-side tests for the BMS parser. No SDL, no libnx: build with
+//   g++ -std=c++17 -O1 -Wall src/bms.cpp tests/parser_tests.cpp -o parser_tests
+//
+// Measure numbering follows the BMS spec: the first measure is 000, so a chart
+// whose first data line is "#00111" starts one measure (4 beats) in.
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "../src/bms.h"
+
+namespace {
+
+int g_failures = 0;
+int g_checks = 0;
+
+void check(bool cond, const char* what, const std::string& detail = {}) {
+    g_checks++;
+    if (!cond) {
+        g_failures++;
+        std::printf("FAIL  %s %s\n", what, detail.c_str());
+    }
+}
+
+void checkNear(double actual, double expected, const char* what, double tol = 0.5) {
+    g_checks++;
+    if (std::fabs(actual - expected) > tol) {
+        g_failures++;
+        std::printf("FAIL  %s: got %.3f want %.3f\n", what, actual, expected);
+    }
+}
+
+bms::Chart parseOk(const std::string& text, const char* what) {
+    bms::Chart chart;
+    std::string err;
+    bool ok = bms::parseText(text, "test.bms", chart, err);
+    check(ok, what, err);
+    return chart;
+}
+
+std::vector<double> scoredTimes(const bms::Chart& c) {
+    std::vector<double> out;
+    for (const auto& n : c.notes)
+        if (n.lane >= 0) out.push_back(n.timeMs);
+    return out;
+}
+
+// 120 BPM -> one beat is 500 ms, one 4/4 measure is 2000 ms.
+void testBasicTiming() {
+    const char* text =
+        "#TITLE Timing\n"
+        "#ARTIST Someone\n"
+        "#BPM 120\n"
+        "#WAV01 kick.wav\n"
+        "#00111:0100\n"        // measure 001, first half -> 2000 ms, lane 0
+        "#00112:0001\n"        // measure 001, second half -> 3000 ms, lane 1
+        "#00211:00010000\n";   // measure 002, quarter -> 4500 ms, lane 0
+    bms::Chart c = parseOk(text, "basic parses");
+    check(c.title == "Timing", "title parsed");
+    checkNear(c.bpm, 120.0, "initial bpm");
+    check(c.scoredNoteCount == 3, "three scored notes", std::to_string(c.scoredNoteCount));
+
+    std::vector<double> t = scoredTimes(c);
+    check(t.size() == 3, "three scored times", std::to_string(t.size()));
+    if (t.size() == 3) {
+        checkNear(t[0], 2000.0, "measure 001 starts after measure 000");
+        checkNear(t[1], 3000.0, "second half of measure 001");
+        checkNear(t[2], 4500.0, "quarter into measure 002");
+    }
+    checkNear(c.lengthMs, 6000.0, "three measures of 2000 ms");
+}
+
+void testLaneMapping() {
+    const char* text =
+        "#BPM 120\n"
+        "#00116:01\n"   // scratch
+        "#00118:01\n"   // key 6
+        "#00119:01\n"   // key 7
+        "#00151:01\n";  // long note on lane 0
+    bms::Chart c = parseOk(text, "lane chart parses");
+    bool seenScratch = false, seenKey6 = false, seenKey7 = false, seenLn = false;
+    for (const auto& n : c.notes) {
+        if (n.lane == 5) seenScratch = true;
+        if (n.lane == 6) seenKey6 = true;
+        if (n.lane == 7) seenKey7 = true;
+        if (n.longNote && n.lane == 0) seenLn = true;
+    }
+    check(seenScratch, "channel 16 -> scratch lane 5");
+    check(seenKey6, "channel 18 -> lane 6");
+    check(seenKey7, "channel 19 -> lane 7");
+    check(seenLn, "channel 51 -> long note on lane 0");
+}
+
+void testBgmIsUnscored() {
+    const char* text =
+        "#BPM 120\n"
+        "#WAV01 bgm.wav\n"
+        "#00101:01\n"
+        "#00111:01\n";
+    bms::Chart c = parseOk(text, "bgm chart parses");
+    check(c.scoredNoteCount == 1, "only the 1P note is scored", std::to_string(c.scoredNoteCount));
+    int bgm = 0;
+    for (const auto& n : c.notes)
+        if (n.lane == bms::kLaneNone) bgm++;
+    check(bgm == 1, "one BGM event kept for playback");
+}
+
+// 120 BPM, then 200 BPM from the middle of measure 001:
+// measure 000 = 2000 ms; measure 001 = 1000 ms (120 BPM) + 600 ms (200 BPM)
+void testBpmChange() {
+    const char* text =
+        "#BPM 120\n"
+        "#00103:00C8\n"   // hex C8 = 200 at fraction 0.5
+        "#00211:01\n";
+    bms::Chart c = parseOk(text, "bpm change parses");
+    std::vector<double> t = scoredTimes(c);
+    check(t.size() == 1, "one note after the change", std::to_string(t.size()));
+    if (!t.empty()) checkNear(t[0], 3600.0, "measure 002 starts at 3600 ms (2000 + 1600)", 1.0);
+    check(c.bpmChanges.size() >= 2, "bpm change recorded", std::to_string(c.bpmChanges.size()));
+    if (c.bpmChanges.size() >= 2) checkNear(c.bpmChanges[1].bpm, 200.0, "new bpm value");
+}
+
+// Measure 002 is halved (2 beats), so measure 003 starts 1000 ms after 002.
+void testMeasureLength() {
+    const char* text =
+        "#BPM 120\n"
+        "#00202:0.5\n"
+        "#00311:01\n";
+    bms::Chart c = parseOk(text, "measure length parses");
+    std::vector<double> t = scoredTimes(c);
+    check(t.size() == 1, "one note", std::to_string(t.size()));
+    if (!t.empty()) checkNear(t[0], 5000.0, "short measure shifts the next one", 1.0);
+}
+
+void testRandomTakesFirstBranch() {
+    const char* text =
+        "#BPM 120\n"
+        "#RANDOM 2\n"
+        "#IF 1\n"
+        "#00111:01\n"
+        "#ENDIF\n"
+        "#IF 2\n"
+        "#00112:01010101\n"
+        "#ENDIF\n"
+        "#00113:01\n";
+    bms::Chart c = parseOk(text, "random chart parses");
+    // first branch (1 note) + the note outside the block (1 note)
+    check(c.scoredNoteCount == 2, "only the first #RANDOM branch is kept",
+          std::to_string(c.scoredNoteCount));
+}
+
+void testWavTable() {
+    const char* text =
+        "#BPM 120\n"
+        "#WAV01 a.wav\n"
+        "#WAV02 b.wav\n"
+        "#WAV07 unused.wav\n"
+        "#00111:0102\n"
+        "#00112:0001\n";
+    bms::Chart c = parseOk(text, "wav table parses");
+    check(c.wavPaths.size() == 8, "wav table sized by highest index",
+          std::to_string(c.wavPaths.size()));
+    check(c.wavPaths[1] == "a.wav" && c.wavPaths[2] == "b.wav", "wav names stored");
+    check(c.usedWavs.size() == 2, "only referenced keysounds listed",
+          std::to_string(c.usedWavs.size()));
+}
+
+void testFormatTime() {
+    check(bms::formatTime(0) == "0:00.000", "formatTime zero", bms::formatTime(0));
+    check(bms::formatTime(61234) == "1:01.234", "formatTime 61.234s", bms::formatTime(61234));
+}
+
+}  // namespace
+
+int main() {
+    testBasicTiming();
+    testLaneMapping();
+    testBgmIsUnscored();
+    testBpmChange();
+    testMeasureLength();
+    testRandomTakesFirstBranch();
+    testWavTable();
+    testFormatTime();
+
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}
