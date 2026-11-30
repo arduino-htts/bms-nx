@@ -569,6 +569,10 @@ void renderScanning(App& app) {
     font::drawText(app.renderer, 40, kHeight / 2 - 10, 1, line, 150, 190, 220);
 }
 
+// Version of the bundled skin. Bump this whenever romfs/skins/default changes;
+// the SD copy is replaced when the numbers differ.
+constexpr const char* kSkinVersion = "18";
+
 // Copies the bundled skin to the SD card before anything reads it, otherwise the
 // first launch after a skin update loads the previous copy (and its sound paths,
 // which is why the menu music would be missing exactly once).
@@ -580,7 +584,7 @@ void syncBundledSkin() {
     // first run: otherwise a fixed asset never reaches an SD card that already
     // holds the old copy.
     const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-    const char* version = "17";
+    const char* version = kSkinVersion;
     bool needsCopy = false;
     if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
         std::fclose(probe);
