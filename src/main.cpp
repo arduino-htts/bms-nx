@@ -1251,7 +1251,7 @@ bool init(App& app, const std::string& root) {
         // on the first run: otherwise a fixed asset (say a transparent explosion
         // sheet) never reaches an SD card that already has the old copy.
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-        const char* kSkinVersion = "3";
+        const char* kSkinVersion = "4";
         bool needsCopy = false;
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);
