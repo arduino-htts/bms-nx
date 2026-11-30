@@ -77,6 +77,9 @@ struct Skin {
     // Textures (nullptr = not provided)
     SDL_Texture* panel = nullptr;
     SDL_Texture* judgeLine = nullptr;  // drawn along the judgement position
+    // Menu artwork: one shared background, plus a dedicated result background.
+    SDL_Texture* menuBg = nullptr;
+    SDL_Texture* resultBg = nullptr;
     SDL_Texture* lane[8] = {nullptr};
     SDL_Texture* note[8] = {nullptr};
     // Covers the area the active layout does not use (e.g. the two missing key

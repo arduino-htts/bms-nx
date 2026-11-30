@@ -193,6 +193,13 @@ void drawRect(SDL_Renderer* r, int x, int y, int w, int h, Uint8 cr, Uint8 cg, U
     SDL_RenderFillRect(r, &rect);
 }
 
+// Menu artwork behind a screen, dimmed so text stays readable.
+void drawMenuBackground(App& app, SDL_Texture* texture, unsigned char dim) {
+    if (!app.skin.loaded || !texture) return;
+    skin::draw(app.renderer, texture, skin::Rect{0, 0, kWidth, kHeight});
+    if (dim > 0) drawRect(app.renderer, 0, 0, kWidth, kHeight, 0, 0, 0, dim);
+}
+
 void drawHeader(App& app, const std::string& title) {
     drawRect(app.renderer, 0, 0, kWidth, 72, 16, 20, 32);
     font::drawText(app.renderer, 24, 20, 2, title, 120, 220, 255);
@@ -358,6 +365,7 @@ void renderKeys(App& app) {
 void renderList(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 8, 10, 18, 255);
     SDL_RenderClear(app.renderer);
+    drawMenuBackground(app, app.skin.menuBg, 150);
     drawHeader(app, "BMS-NX  SONG LIST");
 
     const int visible = (kHeight - 72 - 48) / kRowHeight;
@@ -403,6 +411,7 @@ void renderList(App& app) {
 void renderInfo(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 8, 10, 18, 255);
     SDL_RenderClear(app.renderer);
+    drawMenuBackground(app, app.skin.menuBg, 170);
 
     const bms::Song* song = currentSong(app);
     drawHeader(app, song ? fitText(song->title, 2, kWidth - 80) : std::string("CHART INFO"));
@@ -462,6 +471,7 @@ void renderInfo(App& app) {
 void renderResult(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 8, 10, 18, 255);
     SDL_RenderClear(app.renderer);
+    drawMenuBackground(app, app.skin.resultBg, 170);
     drawHeader(app, app.result.failed ? "FAILED" : "RESULT");
 
     font::drawText(app.renderer, 60, 120, 2, fitText(app.result.title, 2, kWidth - 120), 235, 240,
@@ -1233,9 +1243,15 @@ void renderPlay(App& app) {
     drawJudgeAndCombo(app, fieldL, fieldW);
 
     // Info bar: score and accuracy only. Everything else crowded the panel.
+    // Accuracy is measured against what has been judged so far, so it opens at
+    // 100% and drifts down as misses accumulate.
+    int judgedSoFar = 0;
+    for (int i = 0; i < 5; i++) judgedSoFar += p.counts[i];
     const int total = p.chart.scoredNoteCount > 0 ? p.chart.scoredNoteCount : 1;
     const double accuracy =
-        100.0 * static_cast<double>(p.exScore) / (2.0 * static_cast<double>(total));
+        judgedSoFar > 0 ? 100.0 * static_cast<double>(p.exScore) /
+                              (2.0 * static_cast<double>(judgedSoFar))
+                        : 100.0;
 
     char line[128];
     const int textX = fieldL + 52;  // the panel's info box starts inset

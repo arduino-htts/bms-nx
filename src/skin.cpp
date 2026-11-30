@@ -239,6 +239,9 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     };
     // The glow is really the EZ2 assist line, so it keeps its own key.
     out.cover = loadNamed("textures.lane_cover");
+    out.menuBg = loadNamed("textures.menu_bg");
+    out.resultBg = loadNamed("textures.result_bg");
+    if (!out.resultBg) out.resultBg = out.menuBg;
     out.glow = loadNamed("textures.note_glow");
     out.explosion = loadNamed("textures.explosion");
     out.judge = loadNamed("textures.judge");
@@ -347,6 +350,8 @@ void unload(Skin& s) {
     };
     drop(s.panel);
     drop(s.judgeLine);
+    drop(s.menuBg);
+    drop(s.resultBg);
     for (int i = 0; i < 8; i++) {
         drop(s.lane[i]);
         drop(s.note[i]);
