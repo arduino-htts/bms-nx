@@ -128,6 +128,20 @@ void parseRect(const std::map<std::string, std::string>& v, const char* key, Rec
     }
 }
 
+// `panel_rect = field,y,w,h` keeps the panel glued to the playfield, so it still
+// follows playfield = left/center/right.
+bool parseFieldRect(const std::map<std::string, std::string>& v, const char* key, Rect& out) {
+    auto it = v.find(key);
+    if (it == v.end()) return false;
+    int y = 0, w = 0, h = 0;
+    if (std::sscanf(it->second.c_str(), "field , %d , %d , %d", &y, &w, &h) == 3 ||
+        std::sscanf(it->second.c_str(), "field,%d,%d,%d", &y, &w, &h) == 3) {
+        out = Rect{0, y, w, h};
+        return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string& error) {
@@ -171,7 +185,11 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
         else if (style == "iidx") out.judgeStyle = 1;
     }
     out.comboY = asInt(ini, "layout.combo_y", out.comboY);
-    parseRect(ini, "layout.panel_rect", out.panelRect);
+    if (parseFieldRect(ini, "layout.panel_rect", out.panelRect)) {
+        out.panelFollowsField = true;
+    } else {
+        parseRect(ini, "layout.panel_rect", out.panelRect);
+    }
     out.explosionFrames = asInt(ini, "textures.explosion_frames", out.explosionFrames);
     out.explosionFrameMs = asInt(ini, "textures.explosion_frame_ms", out.explosionFrameMs);
     out.judgeFrames = asInt(ini, "textures.judge_frames", out.judgeFrames);

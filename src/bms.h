@@ -34,7 +34,8 @@ struct Chart {
     std::string artist;
     std::string genre;
     std::string subtitle;
-    std::string stageFile;
+    std::string subartist;
+    std::string stageFile;  // #STAGEFILE: the jacket shown before the song
 
     double bpm = 130.0;  // initial BPM
     int playLevel = 0;
@@ -47,6 +48,14 @@ struct Chart {
     std::vector<Note> notes;             // sorted by timeMs
     std::vector<BpmChange> bpmChanges;   // sorted by timeMs, includes the initial one
     std::vector<std::string> wavPaths;   // index 0 unused, 1-based like #WAVxx
+
+    // BGA: #BMPxx definitions plus the channel 04 events that select them.
+    std::vector<std::string> bmpPaths;
+    struct BgaEvent {
+        double timeMs = 0.0;
+        int bmp = 0;
+    };
+    std::vector<BgaEvent> bgaEvents;
     double lengthMs = 0.0;               // end of the last measure
     int scoredNoteCount = 0;             // notes with lane >= 0
 

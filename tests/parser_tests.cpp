@@ -475,6 +475,42 @@ void testKeymapRoundTrip() {
     std::remove(path);
 }
 
+
+// BGA headers and the channel 04 image events, plus the extra text fields the
+// play screen shows.
+void testBgaAndTextHeaders() {
+    const char* text =
+        "#TITLE Song\n"
+        "#SUBTITLE ~another~\n"
+        "#ARTIST Composer\n"
+        "#SUBARTIST Arranger\n"
+        "#STAGEFILE jacket.png\n"
+        "#BMP01 base1.png\n"
+        "#BMP02 base2.png\n"
+        "#00104:0100\n"     // BGA base: image 1 then nothing
+        "#00104:0202\n"     // both halves image 2
+        "#00111:01\n";      // one note so the chart is valid
+    bms::Chart c = parseOk(text, "bga chart parses");
+
+    check(c.subtitle == "~another~", "subtitle parsed", c.subtitle);
+    check(c.subartist == "Arranger", "subartist parsed", c.subartist);
+    check(c.stageFile == "jacket.png", "stagefile parsed", c.stageFile);
+    check(c.bmpPaths.size() > 2, "bmp table sized", std::to_string(c.bmpPaths.size()));
+    if (c.bmpPaths.size() > 2) {
+        check(c.bmpPaths[1] == "base1.png" && c.bmpPaths[2] == "base2.png", "bmp entries parsed");
+    }
+    check(c.bgaEvents.size() == 3, "channel 04 produces bga events",
+          std::to_string(c.bgaEvents.size()));
+    if (c.bgaEvents.size() == 3) {
+        check(c.bgaEvents[0].bmp == 1 && c.bgaEvents[1].bmp == 2 && c.bgaEvents[2].bmp == 2,
+              "bga event ids");
+        check(c.bgaEvents[0].timeMs <= c.bgaEvents[1].timeMs, "bga events ordered");
+    }
+    // BGA image ids must not leak into the notes or the keysound usage.
+    check(c.scoredNoteCount == 1, "BGA did not become notes",
+          std::to_string(c.scoredNoteCount));
+}
+
 }  // namespace
 
 int main() {
@@ -495,6 +531,7 @@ int main() {
     testPlayerTwoChannelsPlay();
     testBase36WavIds();
     testJudgementWindows();
+    testBgaAndTextHeaders();
     testKeymapRoundTrip();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

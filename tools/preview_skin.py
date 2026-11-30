@@ -132,10 +132,19 @@ def main():
     d.rectangle([0, judge_y + 8, SCREEN[0], SCREEN[1]], fill=(10, 12, 20, 255))
 
     panel = open_png(args.skin / "panel.png")
+    panel_rect = None
+    try:
+        raw = cfg.get("layout", "panel_rect").replace(" ", "").split(",")
+        if raw[0] == "field":
+            panel_rect = (left, int(raw[1]), int(raw[2]), int(raw[3]))
+        else:
+            panel_rect = (int(raw[0]), int(raw[1]), int(raw[2]), int(raw[3]))
+    except Exception:
+        panel_rect = (left, lane_y, field_w, judge_y - lane_y)
     if panel:
-        panel = panel.resize((field_w, judge_y - lane_y), Image.LANCZOS)
+        panel = panel.resize((panel_rect[2], panel_rect[3]), Image.LANCZOS)
         if panel_layer != "front":
-            canvas.alpha_composite(panel, (left, lane_y))
+            canvas.alpha_composite(panel, (panel_rect[0], panel_rect[1]))
 
     for slot in range(8):
         x = lane_x(slot)
@@ -147,7 +156,7 @@ def main():
             canvas.alpha_composite(lane, (x + lane_inset, lane_y))
 
     if panel and panel_layer == "front":
-        canvas.alpha_composite(panel, (left, lane_y))
+        canvas.alpha_composite(panel, (panel_rect[0], panel_rect[1]))
 
     # Judge line
     d.rectangle([left, judge_y - 2, left + field_w, judge_y + 2], fill=(255, 90, 120, 255))
@@ -221,7 +230,23 @@ def main():
             canvas.alpha_composite(cell, (x, cy))
             x += combo_w
 
-    d.text((24, judge_y + 18), "PREVIEW  " + str(args.skin) + "   style=" + judge_style,
+    # BGA area reserves the space the playfield does not use.
+    if left + field_w + 40 < SCREEN[0]:
+        d.rectangle([left + field_w + 8, 0, SCREEN[0] - 8, SCREEN[1] - 1],
+                    outline=(60, 70, 100, 255), width=2)
+        d.text((left + field_w + 24, 24), "BGA / STAGEFILE", fill=(90, 110, 150, 255))
+
+    # Info bar under the judge line, same anchors as the game.
+    d.text((left + 8, judge_y + 8), "SONG TITLE", fill=(235, 240, 255, 255))
+    d.text((left + 8, judge_y + 30), "SUBTITLE", fill=(170, 190, 220, 255))
+    d.text((left + field_w - 90, judge_y + 10), "Artist", fill=(150, 175, 210, 255))
+    d.text((left + field_w - 90, judge_y + 30), "SubArtist", fill=(130, 150, 190, 255))
+    d.text((left + 8, judge_y + 72), "SCORE 123456", fill=(120, 200, 240, 255))
+    d.text((left + 8, judge_y + 90), "ACCURACY 99.00%", fill=(120, 200, 240, 255))
+    d.text((left + field_w - 130, judge_y + 72), "PG 999 GR 0 GD 0", fill=(130, 160, 200, 255))
+    d.text((left + field_w - 90, judge_y + 90), "1:23 / 2:10", fill=(130, 160, 200, 255))
+
+    d.text((24, SCREEN[1] - 18), "PREVIEW  " + str(args.skin) + "   style=" + judge_style,
            fill=(150, 200, 230, 255))
     canvas.convert("RGB").save(args.out)
     print("wrote", args.out, canvas.size)

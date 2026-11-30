@@ -23,6 +23,7 @@
 #endif
 
 #include "audio.h"
+#include "bga.h"
 #include "bms.h"
 #include "font.h"
 #include "judge.h"
@@ -91,6 +92,7 @@ struct App {
     keymap::Map keys = keymap::defaults();
     skin::Skin skin;
     std::string skinDir;
+    bga::Player bgaPlayer;
     bool preAutoplay = false;  // chosen before a run starts
     bool assistLine = false;   // EZ2 assist line (the note_glow texture)
     int fieldPos = 1;          // 0 left, 1 center, 2 right (ignored by a skin)
@@ -289,6 +291,7 @@ int laneForButton(App& app, Uint8 button) {
 
 void stopPlay(App& app) {
     audio::stopAll();
+    bga::shutdown(app.bgaPlayer);
     app.play = PlaySession{};
     app.screen = Screen::Info;
 }
@@ -328,6 +331,7 @@ bool startPlay(App& app) {
     }
 
     s.autoplay = app.preAutoplay;
+    bga::load(app.bgaPlayer, s.chart);
     if (!audio::init()) {
         s.error = "audio device failed to open";
         app.play = std::move(s);
@@ -386,6 +390,7 @@ void updatePlay(App& app) {
     PlaySession& p = app.play;
     if (!p.error.empty()) return;
     p.nowMs = audio::positionMs() - p.zeroMs;
+    bga::update(app.bgaPlayer, p.nowMs);
 
     // BGM always plays by itself; note keysounds sound on hit (or by autoplay).
     while (p.cursor < p.chart.notes.size() && p.chart.notes[p.cursor].timeMs <= p.nowMs) {
@@ -444,6 +449,8 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     skin::Rect panelRect = sk.panelRect;
     if (panelRect.w <= 0 || panelRect.h <= 0)
         panelRect = skin::Rect{left, 0, fieldWidth, judgeY};
+    else if (sk.panelFollowsField)
+        panelRect.x = left;  // keep x glued to the playfield position
 
     if (textured && sk.panel && sk.panelLayer == 0) {
         skin::draw(app.renderer, sk.panel, panelRect);
@@ -716,44 +723,54 @@ void renderPlay(App& app) {
         drawField(app, left, 0, p.nowMs, windowMs);
     }
 
-    drawRect(app.renderer, 0, kJudgeLineY + 8, kWidth, kHeight - kJudgeLineY - 8, 10, 12, 20);
-    font::drawText(app.renderer, 24, kJudgeLineY + 20, 1,
-                   p.chart.title.empty() ? std::string("PLAY") : p.chart.title, 150, 200, 230);
+    const int hudY = judgeY;
+    const int fieldL = fieldLeftOf(app);
+    const int fieldW = fieldWidthOf(app);
 
-    // Judgement feedback
-    char combo[32];
-    if (p.combo > 0) {
-        if (app.skin.loaded && app.skin.combo) {
-            std::snprintf(combo, sizeof combo, "%d", p.combo);
-            int x = app.skin.comboX;
-            const int digitW = 36, digitH = 56;
-            for (const char* c = combo; *c; c++) {
-                const int d = *c - '0';
-                if (d < 0 || d > 9) continue;
-                skin::drawFrame(app.renderer, app.skin.combo, d, app.skin.comboFrames,
-                                skin::Rect{x, app.skin.comboY, digitW, digitH});
-                x += digitW;
-            }
-        } else {
-            std::snprintf(combo, sizeof combo, "%d", p.combo);
-            font::drawTextAligned(app.renderer, 24, 150, 3, font::Align::Left, combo, 255, 235, 140);
-            font::drawText(app.renderer, 24, 210, 1, "COMBO", 200, 180, 120);
-        }
+    // BGA (or the jacket before the song starts) fills the unused side.
+    if (!doublePlay) {
+        if (fieldL + fieldW + 40 < kWidth)
+            bga::draw(app.bgaPlayer, fieldL + fieldW + 8, 0, kWidth - fieldL - fieldW - 16, kHeight);
+        else if (fieldL > 40)
+            bga::draw(app.bgaPlayer, 8, 0, fieldL - 16, kHeight);
     }
+
+    if (!(app.skin.loaded && app.skin.panel))
+        drawRect(app.renderer, 0, hudY, kWidth, kHeight - hudY, 10, 12, 20);
+
+    // Info bar: title / subtitle on the left, artist / sub-artist on the right.
+    font::drawText(app.renderer, fieldL + 8, hudY + 8, 2,
+                   p.chart.title.empty() ? std::string("PLAY") : p.chart.title, 235, 240, 255);
+    if (!p.chart.subtitle.empty())
+        font::drawText(app.renderer, fieldL + 8, hudY + 44, 1, p.chart.subtitle, 170, 190, 220);
+    if (!p.chart.artist.empty())
+        font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 10, 1, font::Align::Right,
+                              p.chart.artist, 150, 175, 210);
+    if (!p.chart.subartist.empty())
+        font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 44, 1, font::Align::Right,
+                              p.chart.subartist, 130, 150, 190);
+
     drawJudgeAndCombo(app, fieldLeftOf(app), fieldWidthOf(app));
 
-    char hud[256];
-    std::snprintf(hud, sizeof hud,
-                  "EX %d   PG %d  GR %d  GD %d  BD %d  PR %d   %s   VOICES %d",
-                  p.exScore, p.counts[0], p.counts[1], p.counts[2], p.counts[3], p.counts[4],
-                  p.autoplay ? "AUTOPLAY" : "PLAY", audio::activeVoices());
-    font::drawText(app.renderer, 24, kJudgeLineY + 46, 1, hud, 150, 200, 230);
+    const int total = p.chart.scoredNoteCount > 0 ? p.chart.scoredNoteCount : 1;
+    const double accuracy =
+        100.0 * static_cast<double>(p.exScore) / (2.0 * static_cast<double>(total));
 
-    char timebuf[64];
-    std::snprintf(timebuf, sizeof timebuf, "%s / %s", bms::formatTime(p.nowMs).c_str(),
+    char line[128];
+    std::snprintf(line, sizeof line, "SCORE %d", p.exScore * 1000 / total);
+    font::drawText(app.renderer, fieldL + 8, hudY + 72, 1, line, 120, 200, 240);
+    std::snprintf(line, sizeof line, "ACCURACY %.2f%%", accuracy);
+    font::drawText(app.renderer, fieldL + 8, hudY + 96, 1, line, 120, 200, 240);
+
+    std::snprintf(line, sizeof line, "PG %d  GR %d  GD %d  BD %d  PR %d  %s", p.counts[0],
+                  p.counts[1], p.counts[2], p.counts[3], p.counts[4],
+                  p.autoplay ? "AUTO" : "PLAY");
+    font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 72, 1, font::Align::Right, line,
+                          130, 160, 200);
+    std::snprintf(line, sizeof line, "%s / %s", bms::formatTime(p.nowMs).c_str(),
                   bms::formatTime(p.chart.lengthMs).c_str());
-    font::drawTextAligned(app.renderer, kWidth - 24, kJudgeLineY + 20, 1, font::Align::Right,
-                          timebuf, 120, 160, 200);
+    font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 96, 1, font::Align::Right, line,
+                          130, 160, 200);
 
     drawFooter(app, p.autoplay ? "B/PLUS: STOP   MINUS: PLAY MODE" : "B/PLUS: STOP   MINUS: AUTOPLAY");
 }
@@ -918,6 +935,7 @@ bool init(App& app, const std::string& root) {
         return false;
     }
     font::init(app.renderer);
+    bga::init(app.bgaPlayer, app.renderer);
 
     for (int i = 0; i < SDL_NumJoysticks(); i++) {
         if (SDL_IsGameController(i)) {

@@ -1,0 +1,36 @@
+// BGA playback and the pre-song jacket.
+//
+// Only the base layer (channel 04) is handled for now: the newest event at or
+// before the current chart time decides which #BMP image is on screen. Images
+// are decoded lazily with stb_image and cached, since a chart can reference
+// hundreds of them.
+#pragma once
+
+#include <map>
+#include <string>
+
+#include "bms.h"
+
+struct SDL_Renderer;
+struct SDL_Texture;
+
+namespace bga {
+
+struct Player {
+    SDL_Renderer* renderer = nullptr;
+    const bms::Chart* chart = nullptr;
+    std::map<std::string, SDL_Texture*> cache;
+    SDL_Texture* stage = nullptr;  // #STAGEFILE jacket
+    size_t cursor = 0;             // next event index
+    SDL_Texture* current = nullptr;
+    int currentBmp = -1;
+};
+
+void init(Player& player, SDL_Renderer* renderer);
+void load(Player& player, const bms::Chart& chart);
+void update(Player& player, double nowMs);
+// Draws the current image (or the jacket) fitted inside `area`, centred.
+void draw(Player& player, int x, int y, int w, int h);
+void shutdown(Player& player);
+
+}  // namespace bga

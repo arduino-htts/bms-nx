@@ -117,6 +117,7 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
     std::unordered_map<int, double> bpmByIndex;  // #BPMxx
     std::unordered_map<int, double> stopByIndex;  // #STOPxx (not applied yet)
     std::unordered_map<int, std::string> wavByIndex;
+    std::vector<std::string> bmpByIndex;  // #BMPxx, index -> image file
     std::vector<RawLine> dataLines;
 
     std::istringstream stream(text);
@@ -222,7 +223,16 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
         else if (cmd == "RANK") out.rank = std::atoi(arg.c_str());
         else if (cmd == "PLAYER") out.player = std::atoi(arg.c_str());
         else if (cmd == "TOTAL") out.total = std::atoi(arg.c_str());
+        else if (cmd == "SUBARTIST") out.subartist = arg;
         else if (cmd == "STAGEFILE") out.stageFile = arg;
+        else if (cmd.rfind("BMP", 0) == 0 && cmd.size() > 3) {
+            const int index = static_cast<int>(pairValue(cmd.c_str() + 3, 36));
+            if (index > 0) {
+                if (static_cast<size_t>(index) >= bmpByIndex.size())
+                    bmpByIndex.resize(static_cast<size_t>(index) + 1);
+                bmpByIndex[static_cast<size_t>(index)] = arg;
+            }
+        }
         else if (cmd == "BASE") {
             int b = std::atoi(arg.c_str());
             out.base = (b == 62) ? 62 : 36;
@@ -246,6 +256,7 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
     for (const auto& kv : wavByIndex) maxWav = std::max(maxWav, kv.first);
     out.wavPaths.assign(static_cast<size_t>(maxWav) + 1, std::string());
     for (const auto& kv : wavByIndex) out.wavPaths[static_cast<size_t>(kv.first)] = kv.second;
+    out.bmpPaths = bmpByIndex;
 
     int maxMeasure = 0;
     for (const RawLine& rl : dataLines) {
@@ -351,6 +362,21 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
                 else
                     it2->second += objects;
             }
+            // Channel 04 is the BGA base layer: its objects are image ids, not
+            // keysounds, so they become BGA events instead of notes.
+            if (ch == "04") {
+                const size_t objects = rl.data.size() / 2;
+                for (size_t i = 0; i < objects; i++) {
+                    const int value = pairValue(rl.data.c_str() + i * 2, out.base);
+                    if (value <= 0) continue;
+                    Chart::BgaEvent ev;
+                    ev.timeMs = timeAt(m, static_cast<double>(i) / static_cast<double>(objects));
+                    ev.bmp = value;
+                    out.bgaEvents.push_back(ev);
+                }
+                continue;
+            }
+
             bool bgm = (ch == "01");
             int lane = laneForChannel(ch);
             bool ln = isLongNoteChannel(ch);
@@ -370,6 +396,11 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
             }
         }
     }
+
+    std::stable_sort(out.bgaEvents.begin(), out.bgaEvents.end(),
+                     [](const Chart::BgaEvent& a, const Chart::BgaEvent& b) {
+                         return a.timeMs < b.timeMs;
+                     });
 
     std::stable_sort(out.notes.begin(), out.notes.end(),
                      [](const Note& a, const Note& b) { return a.timeMs < b.timeMs; });

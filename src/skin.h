@@ -47,6 +47,7 @@ struct Skin {
     int explosionH = 96;
     int laneGap = 2;  // horizontal gap between rails
     Rect panelRect{0, 0, 0, 0};  // 0 width/height means "derive from lanes"
+    bool panelFollowsField = false;  // panelRect.x is relative to the field
     int laneY = 72;
     int laneH = 568;
     int judgeY = 640;
