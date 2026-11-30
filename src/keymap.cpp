@@ -118,7 +118,31 @@ bool load(const std::string& path, Map& out, std::string& error) {
     Map m = defaults();
     for (int i = 0; i < kLanes; i++) clearLane(m, i);
 
+    // Bindings written before the pad order was corrected store swapped button
+    // numbers, which cannot be repaired by flipping the flag. Require the new
+    // format version so an old file is replaced by correct defaults.
+    constexpr int kFormatVersion = 2;
     std::string line;
+    int version = 0;
+    while (std::getline(f, line)) {
+        std::istringstream ss(line);
+        std::string token;
+        ss >> token;
+        if (token == "version") {
+            ss >> version;
+            break;
+        }
+        if (!token.empty() && token[0] != '#') break;
+    }
+    if (version < kFormatVersion) {
+        f.clear();
+        f.seekg(0, std::ios::beg);
+        out = defaults();
+        return false;
+    }
+    f.clear();
+    f.seekg(0, std::ios::beg);
+
     while (std::getline(f, line)) {
         std::istringstream ss(line);
         std::string token;
@@ -170,6 +194,7 @@ bool save(const std::string& path, const Map& map, std::string& error) {
         return false;
     }
     f << "# bms-nx keymap\n";
+    f << "version 2\n";
     f << "# layout 5 | 7 | 10 | 14\n";
     f << "# padlabels 1 = A/B/X/Y follow the printed labels, 0 = positional\n";
     f << "# lane <n> [key <scancode>]... [button <button>]... [axis <axis> <dir>]...\n";

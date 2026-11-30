@@ -811,6 +811,10 @@ void renderPlay(App& app) {
     if (!(app.skin.loaded && app.skin.panel))
         drawRect(app.renderer, 0, hudY, kWidth, kHeight - hudY, 10, 12, 20);
 
+    // Judgement text and combo. This call was dropped when the info bar was
+    // trimmed, which is why the judgement vanished from the screen.
+    drawJudgeAndCombo(app, fieldL, fieldW);
+
     // Info bar: score and accuracy only. Everything else crowded the panel.
     const int total = p.chart.scoredNoteCount > 0 ? p.chart.scoredNoteCount : 1;
     const double accuracy =
@@ -1049,7 +1053,11 @@ bool init(App& app, const std::string& root) {
 #endif
     {
         std::string err;
-        keymap::load(app.keymapPath, app.keys, err);
+        if (!keymap::load(app.keymapPath, app.keys, err)) {
+            // Defaults (or a freshly reset layout): write them out so the file on
+            // the SD card matches what the game is using.
+            keymap::save(app.keymapPath, app.keys, err);
+        }
     }
 
     // One line names the active skin; editing it by hand is a supported way to
