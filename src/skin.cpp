@@ -176,6 +176,10 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     out.judgeTextY = asInt(ini, "layout.judge_text_y", out.judgeTextY);
     out.comboX = asInt(ini, "layout.combo_x", out.comboX);
     out.laneInset = asInt(ini, "layout.lane_inset", out.laneInset);
+    out.gaugeX = asInt(ini, "layout.gauge_x", out.gaugeX);
+    out.gaugeWidth = asInt(ini, "layout.gauge_width", out.gaugeWidth);
+    out.laneX = asInt(ini, "layout.lane_x", out.laneX);
+    out.laneRightMargin = asInt(ini, "layout.lane_right", out.laneRightMargin);
     out.laneGap = asInt(ini, "layout.lane_gap", out.laneGap);
     parseSize(ini, "layout.judge_size", out.judgeW, out.judgeH);
     parseSize(ini, "layout.combo_size", out.comboW, out.comboH);

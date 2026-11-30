@@ -655,20 +655,25 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     const int lanes = laneCountOf(app);
     const int keys = lanes - 1;
 
-    // Left column reserved for the gauge, as in the layout sketch.
-    const int gaugeW = kGaugeWidth;
+    // Positions measured on the artwork: the gauge window at gauge_x/gauge_width
+    // and the rails between lane_x and the right margin.
+    const int gaugeW = textured ? sk.gaugeWidth : kGaugeWidth;
+    const int gaugeOffset = textured ? sk.gaugeX : 14;
+    const int railOffset = textured ? sk.laneX : 40;
+    const int railRight = textured ? sk.laneRightMargin : 10;
     const int scratchW = textured ? sk.scratchWidth : kScratchWidth;
-    // The panel width is fixed by the skin/layout, and the lanes divide all of
-    // it: a 5 key chart gets wider lanes rather than two leftover columns.
+
     int panelW = kFieldWidth;
     if (textured && sk.panelRect.w > 0) panelW = sk.panelRect.w;
-    else if (textured) panelW = sk.scratchWidth + 7 * sk.laneWidth;
-    // Lanes share whatever is left, so a 5 key chart gets wider lanes.
-    const int keyW = (keys > 0) ? (panelW - gaugeW - scratchW) / keys : kKeyWidth;
-    const int fieldWidth = gaugeW + scratchW + keys * keyW;
+
+    // The rails fill the marked area, so a 5 key chart gets wider keys instead
+    // of leaving the two unused columns visible.
+    const int railWidth = panelW - railOffset - railRight;
+    const int keyW = (keys > 0) ? (railWidth - scratchW) / keys : kKeyWidth;
+    const int fieldWidth = panelW;
 
     auto laneX = [&](int slot) -> int {
-        return left + gaugeW + ((slot <= 0) ? 0 : (scratchW + (slot - 1) * keyW));
+        return left + railOffset + ((slot <= 0) ? 0 : (scratchW + (slot - 1) * keyW));
     };
     auto laneW = [&](int slot) -> int { return (slot <= 0) ? scratchW : keyW; };
     PlaySession& p = app.play;
@@ -681,8 +686,8 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
 
     // Gauge column: a vertical bar filling from the bottom.
     {
-        const int gx = left + 2;
-        const int gw = gaugeW - 6;
+        const int gx = left + gaugeOffset;
+        const int gw = gaugeW;
         drawRect(app.renderer, gx, laneY, gw, laneH, 20, 24, 36, 200);
         const float g = p.gauge < 0.0f ? 0.0f : (p.gauge > 100.0f ? 100.0f : p.gauge);
         const int gh = static_cast<int>(laneH * (g / 100.0f));
@@ -748,7 +753,7 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     // A decorative panel can sit above the rails, under the notes.
     if (textured && sk.panel && sk.panelLayer == 1) skin::draw(app.renderer, sk.panel, panelRect);
 
-    if (!textured) drawRect(app.renderer, left + gaugeW, judgeY, fieldWidth - gaugeW, 4, 255, 90, 120);
+    if (!textured) drawRect(app.renderer, left + railOffset, judgeY, railWidth, 4, 255, 90, 120);
 
     // With fewer lanes than the panel was drawn for, cover the leftover space.
     if (textured && sk.cover) {
@@ -988,6 +993,10 @@ void renderPlay(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 6, 8, 14, 255);
     SDL_RenderClear(app.renderer);
 
+    // EZ2DJ layout: the BGA (or the jacket, or the bundled clip) is the backdrop
+    // for the whole screen, and every other element is drawn on top of it.
+    bga::drawCover(app.bgaPlayer, 0, 0, kWidth, kHeight);
+
     bool doublePlay = false;
     for (const bms::Note& n : p.chart.notes)
         if (n.lane >= 8) {
@@ -1015,18 +1024,6 @@ void renderPlay(App& app) {
     const int hudY = judgeY;
     const int fieldL = fieldLeftOf(app);
     const int fieldW = fieldWidthOf(app);
-
-    // The jacket is a backdrop for the whole screen; real BGA lives beside the
-    // playfield in the space the field does not use.
-    if (!doublePlay) {
-        // Both the BGA and the jacket are confined to this area, so neither can
-        // spill over the lanes. Cover keeps the artwork filling the slot.
-        if (fieldL + fieldW + 40 < kWidth)
-            bga::drawCover(app.bgaPlayer, fieldL + fieldW + 8, 0,
-                           kWidth - fieldL - fieldW - 16, kHeight);
-        else if (fieldL > 40)
-            bga::drawCover(app.bgaPlayer, 8, 0, fieldL - 16, kHeight);
-    }
 
     if (!(app.skin.loaded && app.skin.panel))
         drawRect(app.renderer, 0, hudY, kWidth, kHeight - hudY, 10, 12, 20);

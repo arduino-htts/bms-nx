@@ -46,6 +46,12 @@ struct Skin {
     int explosionW = 96;
     int explosionH = 96;
     int laneGap = 2;  // horizontal gap between rails
+    // Positions inside the panel, measured from the panel's left edge on the
+    // artwork: the gauge window and where the rails start/stop.
+    int gaugeX = 14;
+    int gaugeWidth = 16;
+    int laneX = 40;
+    int laneRightMargin = 10;
     Rect panelRect{0, 0, 0, 0};  // 0 width/height means "derive from lanes"
     bool panelFollowsField = false;  // panelRect.x is relative to the field
     int laneY = 72;
