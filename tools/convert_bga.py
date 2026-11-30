@@ -1,39 +1,106 @@
 #!/usr/bin/env python3
-"""Converts old BGA videos to MPEG-1 next to the original, for the console.
+"""One-click BGA video converter for bms-nx.
 
-The Switch build decodes MPEG-1 only. BMS footage from the early 2000s is
-DivX/Xvid (MPEG-4 ASP), WMV8 or VC-1, none of which a hand written decoder is
-going to handle, so convert once on a PC with ffmpeg.
+Converts the video formats the console cannot decode (AVI/WMV/MP4/...) into
+MPEG-1 .mpg files next to the originals. bms-nx picks a same-stem .mpg up
+automatically, so no .bms file needs editing.
 
-The game looks for a same-stem .mpg when a #BMP points at an .avi/.wmv/.mp4, so
-neither the .bms file nor the #BMP lines have to be edited.
+No installation needed: if ffmpeg is missing it is downloaded once into the user
+profile and reused afterwards.
 
-    python tools/convert_bga.py "G:/BMS All-in/BMFive"
-    python tools/convert_bga.py "I:/BMS/Castor" --quality 5
-    python tools/convert_bga.py folder --dry-run
+    python tools/convert_bga.py "G:/BMS All-in"
+    python tools/convert_bga.py "I:/BMS/Castor" --dry-run
 """
 import argparse
+import os
 import pathlib
 import shutil
 import subprocess
 import sys
+import zipfile
 
-VIDEO_EXT = {".avi", ".wmv", ".mp4", ".webm", ".mov", ".mkv"}
+VIDEO_EXT = {".avi", ".wmv", ".mp4", ".webm", ".mov", ".mkv", ".divx"}
 OUTPUT_EXT = ".mpg"
 
+# A portable static build. Downloaded once, unpacked into the user profile.
+FFMPEG_URL = (
+    "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
+    "ffmpeg-master-latest-win64-gpl.zip"
+)
 
-def find_ffmpeg() -> str | None:
-    return shutil.which("ffmpeg")
+
+def cache_dir() -> pathlib.Path:
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME")
+    root = pathlib.Path(base) if base else pathlib.Path.home() / ".cache"
+    return root / "bms-nx" / "ffmpeg"
 
 
-def convert(ffmpeg: str, src: pathlib.Path, quality: int, dry_run: bool) -> bool:
+def find_local_ffmpeg() -> pathlib.Path | None:
+    here = pathlib.Path(__file__).resolve().parent
+    for candidate in (here / "bin" / "ffmpeg.exe", here / "bin" / "ffmpeg"):
+        if candidate.exists():
+            return candidate
+    cached = cache_dir()
+    if cached.exists():
+        for found in cached.rglob("ffmpeg.exe" if os.name == "nt" else "ffmpeg"):
+            return found
+    return None
+
+
+def download_ffmpeg() -> pathlib.Path | None:
+    if os.name != "nt":
+        print("ffmpeg not found. Install it with your package manager, then rerun.")
+        return None
+    target = cache_dir()
+    target.mkdir(parents=True, exist_ok=True)
+    archive = target / "ffmpeg.zip"
+    if not archive.exists():
+        print("Downloading ffmpeg once (about 80 MB) ...")
+        try:
+            import urllib.request
+
+            with urllib.request.urlopen(FFMPEG_URL, timeout=120) as response, archive.open(
+                "wb"
+            ) as out:
+                shutil.copyfileobj(response, out)
+        except Exception as error:  # network is best effort
+            print(f"download failed: {error}")
+            print("Download ffmpeg manually and put ffmpeg.exe in tools/bin/.")
+            return None
+    print("Unpacking ffmpeg ...")
+    try:
+        with zipfile.ZipFile(archive) as zf:
+            zf.extractall(target)
+    except Exception as error:
+        print(f"unpack failed: {error}")
+        return None
+    for found in target.rglob("ffmpeg.exe"):
+        return found
+    return None
+
+
+def ensure_ffmpeg(allow_download: bool) -> pathlib.Path | None:
+    found = find_local_ffmpeg()
+    if found:
+        return found
+    on_path = shutil.which("ffmpeg")
+    if on_path:
+        return pathlib.Path(on_path)
+    if not allow_download:
+        return None
+    return download_ffmpeg()
+
+
+def convert(ffmpeg: pathlib.Path, src: pathlib.Path, quality: int, dry_run: bool) -> bool:
     dest = src.with_suffix(OUTPUT_EXT)
     if dest.exists() and dest.stat().st_mtime >= src.stat().st_mtime:
-        print(f"skip  {src.name}: {dest.name} already newer")
+        print(f"skip   {src.name}: {dest.name} already up to date")
         return False
-    # MPEG-1 wants 4:2:0 and a resolution multiple of 16; -q:v maps to 2..31.
+    print(f"{'would ' if dry_run else ''}convert {src.name} -> {dest.name}")
+    if dry_run:
+        return True
     cmd = [
-        ffmpeg, "-y", "-loglevel", "error",
+        str(ffmpeg), "-y", "-loglevel", "error",
         "-i", str(src),
         "-c:v", "mpeg1video",
         "-q:v", str(quality),
@@ -42,45 +109,48 @@ def convert(ffmpeg: str, src: pathlib.Path, quality: int, dry_run: bool) -> bool
         "-an",
         str(dest),
     ]
-    print(("would " if dry_run else "") + f"convert {src.name} -> {dest.name}")
-    if dry_run:
-        return True
     result = subprocess.run(cmd)
     if result.returncode != 0:
-        print(f"  failed ({result.returncode})")
-        return False
+        print(f"  failed with code {result.returncode}")
+        return dest.exists()
     print(f"  wrote {dest.name} ({dest.stat().st_size // 1024} KB)")
     return True
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("root", help="folder to scan recursively")
-    ap.add_argument("--quality", type=int, default=4, help="mpeg1 qscale, 2 (best) .. 31")
+    ap.add_argument("root", nargs="?", default=".", help="folder to scan (recursive)")
+    ap.add_argument("--quality", type=int, default=4, help="mpeg1 qscale, 2 best .. 31")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--no-download", action="store_true", help="never fetch ffmpeg")
     args = ap.parse_args()
+
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     root = pathlib.Path(args.root)
     if not root.exists():
         print(f"no such folder: {root}")
         return 2
 
-    ffmpeg = find_ffmpeg()
-    if not ffmpeg and not args.dry_run:
-        print("ffmpeg not found on PATH; install it or use --dry-run")
-        return 2
-
     targets = [p for p in root.rglob("*") if p.suffix.lower() in VIDEO_EXT]
     if not targets:
-        print("no AVI/WMV/MP4 files found")
+        print(f"no AVI/WMV/MP4 files under {root}")
         return 0
-    print(f"{len(targets)} candidate file(s) under {root}")
+    print(f"found {len(targets)} video file(s)")
 
-    done = 0
+    ffmpeg = ensure_ffmpeg(not args.no_download and not args.dry_run)
+    if ffmpeg is None and not args.dry_run:
+        print("ffmpeg unavailable; nothing converted")
+        return 2
+    if ffmpeg:
+        print(f"using ffmpeg: {ffmpeg}")
+
+    converted = 0
     for src in targets:
-        if convert(ffmpeg or "ffmpeg", src, args.quality, args.dry_run):
-            done += 1
-    print(f"\n{done} conversion(s)")
+        if convert(ffmpeg or pathlib.Path("ffmpeg"), src, args.quality, args.dry_run):
+            converted += 1
+    print(f"\n{converted} file(s) handled")
     return 0
 
 

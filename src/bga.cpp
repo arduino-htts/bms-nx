@@ -38,6 +38,20 @@ bool isVideoPath(const std::string& path) {
     return ext == ".mpg" || ext == ".mpeg";
 }
 
+// Formats the console cannot decode: DivX/Xvid, WMV8, VC-1, H.264. The play
+// screen falls back to the jacket, then to a bundled looping clip.
+bool isUnsupportedVideo(const std::string& path) {
+    std::string lowered;
+    for (char c : path) lowered += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    auto endsWith = [](const std::string& value, const char* suffix) {
+        const size_t n = std::strlen(suffix);
+        return value.size() > n && value.compare(value.size() - n, n, suffix) == 0;
+    };
+    return endsWith(lowered, ".avi") || endsWith(lowered, ".wmv") || endsWith(lowered, ".mp4") ||
+           endsWith(lowered, ".webm") || endsWith(lowered, ".mov") || endsWith(lowered, ".mkv") ||
+           endsWith(lowered, ".divx");
+}
+
 std::string resolveImage(const bms::Chart& chart, const std::string& declared) {
     std::string path = bms::resolveKeysound(chart, declared);
     if (path.empty()) return path;
@@ -150,6 +164,7 @@ bool startVideo(Player& player, const std::string& path, double startMs) {
     player.videoPixels = static_cast<unsigned char*>(std::malloc(static_cast<size_t>(w) * h * 4));
     player.videoStartMs = startMs;
     player.videoPts = 0.0;
+    player.videoPath = path;
     player.videoActive = player.videoPixels != nullptr;
     std::printf("bga: video %s (%dx%d%s%s)\n", path.c_str(), w, h, duration > 0 ? "" : "",
                 mode == 2 ? ", raw elementary stream" : ", program stream");
@@ -171,7 +186,14 @@ void pumpVideo(Player& player, double nowMs) {
         latest = frame;
         if (frame->time >= targetSeconds) break;
     }
-    if (!latest) return;
+    if (!latest) {
+        if (player.videoLoop && !player.videoPath.empty()) {
+            const std::string path = player.videoPath;
+            startVideo(player, path, nowMs);
+            player.videoLoop = true;
+        }
+        return;
+    }
     player.videoPts = latest->time;
     plm_frame_to_rgba(latest, player.videoPixels, player.videoWidth * 4);
     SDL_UpdateTexture(player.videoTexture, nullptr, player.videoPixels, player.videoWidth * 4);
@@ -185,6 +207,27 @@ SDL_Texture* textureFor(Player& player, int bmp, double nowMs) {
     if (declared.empty()) return nullptr;
     const std::string path = resolveImage(*player.chart, declared);
     if (path.empty()) return nullptr;
+
+    if (isUnsupportedVideo(path)) {
+        // Decoding is out of reach; use the jacket, otherwise a bundled clip.
+        if (player.currentBmp != bmp) {
+            player.currentBmp = bmp;
+            if (player.stage) {
+                player.current = player.stage;
+                stopVideo(player);
+            } else if (!player.videoActive || !player.videoLoop) {
+                player.current = nullptr;
+                if (!startVideo(player, "romfs:/bga/fallback.mpg", nowMs)) {
+#ifdef __SWITCH__
+                    std::printf("bga: no fallback clip (romfs:/bga/fallback.mpg)\n");
+#endif
+                } else {
+                    player.videoLoop = true;
+                }
+            }
+        }
+        return player.current;
+    }
 
     if (isVideoPath(path)) {
         if (player.currentBmp != bmp || !player.videoActive) {

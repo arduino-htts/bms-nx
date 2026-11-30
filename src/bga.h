@@ -35,6 +35,8 @@ struct Player {
     double videoStartMs = 0.0;
     double videoPts = 0.0;
     bool videoActive = false;
+    bool videoLoop = false;   // the bundled fallback clip loops
+    std::string videoPath;    // needed to restart a looping clip at EOF
     // 0 = none, 1 = MPEG program stream (demuxer), 2 = raw elementary stream
     // (video decoder fed directly, which is how most BMS .mpg files are stored).
     int videoMode = 0;
