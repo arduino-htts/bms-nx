@@ -105,6 +105,19 @@ SDL_Texture* loadPerLane(SDL_Renderer* r, const std::string& dir, const std::str
     return nullptr;
 }
 
+// Parses "W,H" or "W H" into a size pair.
+void parseSize(const std::map<std::string, std::string>& v, const char* key, int& w, int& h) {
+    auto it = v.find(key);
+    if (it == v.end()) return;
+    int a = 0, b = 0;
+    if (std::sscanf(it->second.c_str(), "%d , %d", &a, &b) == 2 ||
+        std::sscanf(it->second.c_str(), "%d,%d", &a, &b) == 2 ||
+        std::sscanf(it->second.c_str(), "%d %d", &a, &b) == 2) {
+        if (a > 0) w = a;
+        if (b > 0) h = b;
+    }
+}
+
 void parseRect(const std::map<std::string, std::string>& v, const char* key, Rect& out) {
     auto it = v.find(key);
     if (it == v.end()) return;
@@ -141,6 +154,10 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     out.judgeTextY = asInt(ini, "layout.judge_text_y", out.judgeTextY);
     out.comboX = asInt(ini, "layout.combo_x", out.comboX);
     out.laneInset = asInt(ini, "layout.lane_inset", out.laneInset);
+    out.laneGap = asInt(ini, "layout.lane_gap", out.laneGap);
+    parseSize(ini, "layout.judge_size", out.judgeW, out.judgeH);
+    parseSize(ini, "layout.combo_size", out.comboW, out.comboH);
+    parseSize(ini, "layout.explosion_size", out.explosionW, out.explosionH);
     {
         const std::string layer = asString(ini, "layout.panel_layer");
         if (layer == "front") out.panelLayer = 1;

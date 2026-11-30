@@ -454,7 +454,7 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     for (int slot = 0; slot < 8; slot++) {
         const int x = (textured ? skinLaneX(slot) : (left + laneOffset(slot))) +
                       (textured ? sk.laneInset : 0);
-        const int w = (textured ? (skinLaneW(slot) - 2) : laneWidthOf(slot)) -
+        const int w = (textured ? (skinLaneW(slot) - sk.laneGap) : laneWidthOf(slot)) -
                       (textured ? 2 * sk.laneInset : 0);
 
         if (textured && sk.lane[slot]) {
@@ -469,6 +469,16 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
 
         const int lane = laneBase + slot;
         const double since = nowMs - p.laneHitMs[lane];
+        if (textured && sk.explosion && sk.explosionFrames > 0) {
+            const double total = sk.explosionFrames * sk.explosionFrameMs;
+            if (since >= 0.0 && since < total) {
+                const int frame = static_cast<int>(since / std::max(1, sk.explosionFrameMs));
+                const int cx = x + w / 2 - sk.explosionW / 2;
+                const int cy = judgeY - sk.explosionH / 2;
+                skin::drawFrame(app.renderer, sk.explosion, frame, sk.explosionFrames,
+                                skin::Rect{cx, cy, sk.explosionW, sk.explosionH});
+            }
+        }
         if (since >= 0.0 && since < 180.0) {
             const Uint8 alpha = static_cast<Uint8>(180.0 * (1.0 - since / 180.0));
             if (textured && sk.beam[slot])
@@ -603,7 +613,8 @@ void drawJudgeAndCombo(App& app, int fieldLeft, int fieldWidth) {
     }
 
     const int textY = (sk.judgeStyle == 0) ? (judgeY - 96) : sk.judgeTextY;
-    const int baseW = 240, baseH = 64;
+    const int baseW = sk.loaded ? sk.judgeW : 240;
+    const int baseH = sk.loaded ? sk.judgeH : 64;
     const double scale = 1.0 + 0.30 * bounce;
     const int w = static_cast<int>(baseW * scale);
     const int h = static_cast<int>(baseH * scale);
@@ -627,7 +638,8 @@ void drawJudgeAndCombo(App& app, int fieldLeft, int fieldWidth) {
 
     if (sk.judgeStyle == 0) {
         // EZ2: combo near the top of the playfield, bouncing with the judgement.
-        const int cw = 36, ch = 56;
+        const int cw = sk.loaded ? sk.comboW : 36;
+        const int ch = sk.loaded ? sk.comboH : 56;
         const double cs = 1.0 + 0.30 * bounce;
         int x = centerX - (cw * static_cast<int>(std::strlen(text))) / 2;
         // One combo line below the top of the lanes, per the layout request.
@@ -648,7 +660,8 @@ void drawJudgeAndCombo(App& app, int fieldLeft, int fieldWidth) {
     }
 
     // IIDX: combo sits to the right of the judgement text, no bounce.
-    const int cw = 36, ch = 56;
+    const int cw = sk.loaded ? sk.comboW : 36;
+    const int ch = sk.loaded ? sk.comboH : 56;
     const int x = centerX + w / 2 + sk.iidxComboGap;
     const int y = textY + (baseH - ch) / 2;
     for (const char* c = text; *c; c++) {

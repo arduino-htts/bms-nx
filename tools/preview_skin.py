@@ -100,6 +100,18 @@ def main():
     iidx_combo_gap = get_int(cfg, "layout", "iidx_combo_gap", 0)
     panel_layer = get(cfg, "layout", "panel_layer", "back")
     lane_inset = get_int(cfg, "layout", "lane_inset", 0)
+    lane_gap = get_int(cfg, "layout", "lane_gap", 2)
+
+    def size_pair(key, dw, dh):
+        try:
+            parts = cfg.get("layout", key).replace(" ", "").split(",")
+            return int(parts[0]), int(parts[1])
+        except Exception:
+            return dw, dh
+
+    judge_w, judge_h = size_pair("judge_size", 240, 64)
+    combo_w, combo_h = size_pair("combo_size", 36, 56)
+    explosion_w, explosion_h = size_pair("explosion_size", 96, 96)
     playfield = get(cfg, "layout", "playfield", "center")
 
     field_w = scratch_w + 7 * lane_w
@@ -130,7 +142,7 @@ def main():
         w = lane_width(slot)
         lane = per_lane(args.skin, "lane", slot)
         if lane:
-            iw = max(1, w - 2 * lane_inset)
+            iw = max(1, w - lane_gap - 2 * lane_inset)
             lane = lane.resize((iw, lane_h), Image.LANCZOS)
             canvas.alpha_composite(lane, (x + lane_inset, lane_y))
 
@@ -162,7 +174,6 @@ def main():
 
     center_x = left + field_w // 2
     judge = open_png(args.skin / "judge.png")
-    judge_w = 240
     if judge and args.judge >= 0:
         frames = get_int(cfg, "textures", "judge_frames", 5)
         fw = judge.width // frames
@@ -177,7 +188,7 @@ def main():
         fw = combo.width // frames
         if judge_style == "ez2":
             # On the lanes near the top of the playfield, centred.
-            cx = center_x - (36 * 3) // 2
+            cx = center_x - (combo_w * 3) // 2
             cy = lane_y + ez2_combo_dy
         else:
             # To the right of the judgement text.
@@ -185,10 +196,10 @@ def main():
             cy = judge_text_y + 4
         x = cx
         for digit in [1, 2, 3]:
-            cell = combo.crop((digit * fw, 0, (digit + 1) * fw, combo.height)).resize((36, 56),
-                                                                                    Image.LANCZOS)
+            cell = combo.crop((digit * fw, 0, (digit + 1) * fw, combo.height)).resize(
+                (combo_w, combo_h), Image.LANCZOS)
             canvas.alpha_composite(cell, (x, cy))
-            x += 36
+            x += combo_w
 
     d.text((24, judge_y + 18), "PREVIEW  " + str(args.skin) + "   style=" + judge_style,
            fill=(150, 200, 230, 255))

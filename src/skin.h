@@ -37,7 +37,15 @@ struct Skin {
     // show through the gaps between rails.
     int panelLayer = 0;
     int laneInset = 0;
-    int laneGap = 0;
+
+    // Drawn sizes, independent of the source art's pixel size.
+    int judgeW = 240;
+    int judgeH = 64;
+    int comboW = 36;
+    int comboH = 56;
+    int explosionW = 96;
+    int explosionH = 96;
+    int laneGap = 2;  // horizontal gap between rails
     Rect panelRect{0, 0, 0, 0};  // 0 width/height means "derive from lanes"
     int laneY = 72;
     int laneH = 568;
