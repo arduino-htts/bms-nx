@@ -78,6 +78,18 @@ struct Entry {
 // Parses one chart. Returns false and fills `error` on unrecoverable problems.
 bool parseFile(const std::string& path, Chart& out, std::string& error);
 
+// One song folder. The list shows these; the charts inside are picked on the
+// detail screen.
+struct Song {
+    std::string folder;
+    std::string title;   // from the first chart that declares one
+    std::string artist;
+    std::vector<Entry> charts;
+};
+
+// Groups every chart under `root` by its folder, keeping a stable name order.
+void scanSongs(const std::string& root, std::vector<Song>& out, int maxDepth = 3);
+
 // Parses chart text directly (used by tests).
 bool parseText(const std::string& text, const std::string& path, Chart& out, std::string& error);
 

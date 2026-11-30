@@ -614,4 +614,43 @@ std::string formatTime(double ms) {
     return std::string(buf);
 }
 
+void scanSongs(const std::string& root, std::vector<Song>& out, int maxDepth) {
+    std::vector<Entry> charts;
+    scanFolder(root, charts, maxDepth);
+
+    std::map<std::string, size_t> byFolder;
+    for (Entry& entry : charts) {
+        std::string folder = entry.path;
+        const size_t slash = folder.find_last_of('/');
+        folder = (slash == std::string::npos) ? std::string() : folder.substr(0, slash);
+
+        auto it = byFolder.find(folder);
+        if (it == byFolder.end()) {
+            Song song;
+            song.folder = folder;
+            byFolder.emplace(folder, out.size());
+            song.charts.push_back(std::move(entry));
+            out.push_back(std::move(song));
+        } else {
+            out[it->second].charts.push_back(std::move(entry));
+        }
+    }
+
+    // Titles come from the charts themselves; the detail screen lists the rest.
+    for (Song& song : out) {
+        for (const Entry& chart : song.charts) {
+            if (song.title.empty() && !chart.title.empty()) song.title = chart.title;
+            if (song.artist.empty() && !chart.artist.empty()) song.artist = chart.artist;
+        }
+        if (song.title.empty()) {
+            const size_t slash = song.folder.find_last_of('/');
+            song.title = (slash == std::string::npos) ? song.folder : song.folder.substr(slash + 1);
+        }
+        // Stable ordering inside a folder: easier to find a difficulty.
+        std::sort(song.charts.begin(), song.charts.end(), [](const Entry& a, const Entry& b) {
+            return a.title < b.title;
+        });
+    }
+}
+
 }  // namespace bms

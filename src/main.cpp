@@ -56,7 +56,7 @@ const char* kChartsRoot = "sdmc:/switch/bms-nx/BMS";
 const char* kChartsRoot = "BMS";
 #endif
 
-enum class Screen { List, Info, Play, Keys, Loading };
+enum class Screen { List, Info, Play, Keys, Loading, Result };
 
 // SDL reports controller *events* by position but names them by the printed
 // label, so a hardcoded index never matches the name shown to the player. The
@@ -70,6 +70,9 @@ struct MenuButtons {
 };
 
 MenuButtons g_menu;
+
+// Declared early: the list and info screens clip their text with it.
+std::string fitText(const std::string& text, int scale, int maxWidth);
 
 std::string padName(Uint8 button) {
     const char* name =
@@ -128,9 +131,15 @@ struct App {
     SDL_Renderer* renderer = nullptr;
     SDL_GameController* pad = nullptr;
 
-    std::vector<bms::Entry> entries;
-    int cursor = 0;
+    std::vector<bms::Song> songs;
+    int songCursor = 0;   // selected song folder
+    int chartCursor = 0;  // selected chart inside that folder
     int scroll = 0;
+
+    // Play options chosen on the detail screen.
+    int speedIdx = 2;    // 1.0 .. 3.0
+    int randomMode = 0;  // 0 off, 1 mirror, 2 random
+    int gaugeMode = 0;   // 0 normal, 1 easy, 2 hard
     int lastButton = -1;
 
     Screen screen = Screen::List;
@@ -160,6 +169,16 @@ struct App {
     bool listenAxis = false;    // waiting for a stick direction
     bms::Chart chart;
     std::string infoError;
+
+    // Result screen payload.
+    struct Result {
+        std::string title;
+        int exScore = 0;
+        int counts[5] = {0, 0, 0, 0, 0};
+        int maxCombo = 0;
+        double accuracy = 0.0;
+        bool failed = false;
+    } result;
     PlaySession play;
 
     bool running = true;
@@ -187,100 +206,50 @@ void drawFooter(App& app, const std::string& hint) {
 
 // ---------------------------------------------------------------- list / info
 
+const bms::Song* currentSong(const App& app) {
+    if (app.songs.empty()) return nullptr;
+    const size_t i = static_cast<size_t>(app.songCursor);
+    return i < app.songs.size() ? &app.songs[i] : nullptr;
+}
+
+const bms::Entry* currentEntry(const App& app) {
+    const bms::Song* song = currentSong(app);
+    if (!song || song->charts.empty()) return nullptr;
+    const size_t i = static_cast<size_t>(app.chartCursor);
+    return i < song->charts.size() ? &song->charts[i] : nullptr;
+}
+
+double speedFactor(const App& app) {
+    static const double kSpeeds[] = {1.0, 1.5, 2.0, 2.5, 3.0};
+    const int idx = (app.speedIdx < 0) ? 0 : (app.speedIdx > 4 ? 4 : app.speedIdx);
+    return kSpeeds[idx];
+}
+
+const char* randomName(int mode) {
+    switch (mode) {
+        case 1: return "MIRROR";
+        case 2: return "RANDOM";
+        default: return "OFF";
+    }
+}
+
+const char* gaugeName(int mode) {
+    switch (mode) {
+        case 1: return "EASY";
+        case 2: return "HARD";
+        default: return "NORMAL";
+    }
+}
+
 void openChart(App& app) {
     app.chart = bms::Chart{};
     app.infoError.clear();
-    if (app.entries.empty()) return;
-    const bms::Entry& e = app.entries[static_cast<size_t>(app.cursor)];
+    const bms::Entry* entry = currentEntry(app);
+    if (!entry) return;
+    const bms::Entry& e = *entry;
     std::string err;
     if (!bms::parseFile(e.path, app.chart, err)) app.infoError = err.empty() ? "parse failed" : err;
     app.screen = Screen::Info;
-}
-
-void renderList(App& app) {
-    SDL_SetRenderDrawColor(app.renderer, 8, 10, 18, 255);
-    SDL_RenderClear(app.renderer);
-    drawHeader(app, "BMS-NX  CHART LIST");
-
-    const int visible = (kHeight - 72 - 48) / kRowHeight;
-    if (app.cursor < app.scroll) app.scroll = app.cursor;
-    if (app.cursor >= app.scroll + visible) app.scroll = app.cursor - visible + 1;
-
-    if (app.entries.empty()) {
-        font::drawText(app.renderer, 40, 130, 2, "NO CHARTS FOUND", 255, 120, 120);
-        font::drawText(app.renderer, 40, 190, 1, std::string("PUT BMS FILES IN: ") + kChartsRoot, 170,
-                       180, 210);
-    }
-
-    for (int i = 0; i < visible; i++) {
-        const int index = app.scroll + i;
-        if (index >= static_cast<int>(app.entries.size())) break;
-        const bms::Entry& e = app.entries[static_cast<size_t>(index)];
-        const int y = 90 + i * kRowHeight;
-        if (index == app.cursor)
-            drawRect(app.renderer, 8, y - 4, kWidth - 16, kRowHeight - 4, 40, 70, 120, 220);
-        char number[16];
-        std::snprintf(number, sizeof number, "%03d", index + 1);
-        font::drawText(app.renderer, 16, y + 8, 1, number, 120, 140, 180);
-        font::drawText(app.renderer, 96, y + 2, 2, e.title, 235, 240, 255);
-        if (!e.artist.empty())
-            font::drawText(app.renderer, 96, y + 38, 1, e.artist, 150, 170, 200);
-    }
-
-    char counter[64];
-    std::snprintf(counter, sizeof counter, "%d CHARTS", static_cast<int>(app.entries.size()));
-    font::drawTextAligned(app.renderer, kWidth - 24, 36, 1, font::Align::Right, counter, 150, 200, 230);
-
-    font::drawText(app.renderer, 40, kHeight - 76, 1,
-                   std::string("ASSIST LINE (EZ2): ") + (app.assistLine ? "ON" : "OFF"), 120,
-                   150, 190);
-    drawFooter(app, "UP/DOWN: MOVE  " + padName(g_menu.confirm) + ": OPEN  " + padName(g_menu.assist) +
-                       ": ASSIST  " + padName(g_menu.keyConfig) + ": KEY CONFIG  PLUS: QUIT");
-}
-
-void renderInfo(App& app) {
-    SDL_SetRenderDrawColor(app.renderer, 8, 10, 18, 255);
-    SDL_RenderClear(app.renderer);
-    drawHeader(app, "CHART INFO");
-
-    int y = 100;
-    const bms::Entry& e = app.entries[static_cast<size_t>(app.cursor)];
-    auto line = [&](const std::string& label, const std::string& value, int size = 2) {
-        font::drawText(app.renderer, 40, y + 8, 1, label, 130, 150, 190);
-        font::drawText(app.renderer, 300, y, size, value, 235, 240, 255);
-        y += 40;
-    };
-
-    line("TITLE", e.title, 2);
-    line("ARTIST", e.artist.empty() ? std::string("-") : e.artist);
-    line("FILE", e.path);
-
-    if (!app.infoError.empty()) {
-        y += 12;
-        font::drawText(app.renderer, 40, y, 2, "ERROR:", 255, 120, 120);
-        font::drawText(app.renderer, 40, y + 40, 1, app.infoError, 255, 160, 160);
-    } else {
-        char buf[128];
-        std::snprintf(buf, sizeof buf, "%d", app.chart.scoredNoteCount);
-        line("NOTES", buf);
-        std::snprintf(buf, sizeof buf, "%d", static_cast<int>(app.chart.bpm + 0.5));
-        line("BPM", buf);
-        line("LENGTH", bms::formatTime(app.chart.lengthMs));
-        std::snprintf(buf, sizeof buf, "PLAYLEVEL %d   RANK %d", app.chart.playLevel, app.chart.rank);
-        line("LEVEL", buf);
-        std::snprintf(buf, sizeof buf, "%d / %d", static_cast<int>(app.chart.usedWavs.size()),
-                      static_cast<int>(app.chart.wavPaths.size() - 1));
-        line("KEYSOUNDS", buf);
-        y += 16;
-        const char* posName = (app.fieldPos == 0) ? "LEFT" : (app.fieldPos == 2) ? "RIGHT" : "CENTER";
-        std::snprintf(buf, sizeof buf, "%s: AUTOPLAY %s    LEFT/RIGHT: FIELD %s",
-                      padName(g_menu.assist).c_str(), app.preAutoplay ? "ON" : "OFF", posName);
-        font::drawText(app.renderer, 40, y, 1, buf, 150, 180, 210);
-        font::drawText(app.renderer, 40, y + 26, 1, padName(g_menu.confirm) + ": PLAY", 150, 180, 210);
-    }
-
-    drawFooter(app, padName(g_menu.confirm) + ": PLAY   " + padName(g_menu.assist) +
-                       ": AUTOPLAY   LEFT/RIGHT: FIELD POS   " + padName(g_menu.back) + ": BACK");
 }
 
 // ------------------------------------------------------------------- key config
@@ -384,6 +353,146 @@ void renderKeys(App& app) {
     drawFooter(app, "A: KEY  Y: PAD  RB: STICK  LB: LAYOUT  B: ORDER  X: CLEAR  START: SAVE");
 }
 
+void renderList(App& app) {
+    SDL_SetRenderDrawColor(app.renderer, 8, 10, 18, 255);
+    SDL_RenderClear(app.renderer);
+    drawHeader(app, "BMS-NX  SONG LIST");
+
+    const int visible = (kHeight - 72 - 48) / kRowHeight;
+    if (app.songCursor < app.scroll) app.scroll = app.songCursor;
+    if (app.songCursor >= app.scroll + visible) app.scroll = app.songCursor - visible + 1;
+
+    if (app.songs.empty()) {
+        font::drawText(app.renderer, 40, 130, 2, "NO SONGS FOUND", 255, 120, 120);
+        font::drawText(app.renderer, 40, 190, 1, std::string("PUT BMS FILES IN: ") + kChartsRoot, 170,
+                       180, 210);
+    }
+
+    for (int i = 0; i < visible; i++) {
+        const int index = app.scroll + i;
+        if (index >= static_cast<int>(app.songs.size())) break;
+        const bms::Song& song = app.songs[static_cast<size_t>(index)];
+        const int y = 90 + i * kRowHeight;
+        if (index == app.songCursor)
+            drawRect(app.renderer, 8, y - 4, kWidth - 16, kRowHeight - 4, 40, 70, 120, 220);
+
+        char number[16];
+        std::snprintf(number, sizeof number, "%03d", index + 1);
+        font::drawText(app.renderer, 16, y + 8, 1, number, 120, 140, 180);
+        font::drawText(app.renderer, 96, y + 2, 2, fitText(song.title, 2, kWidth - 320), 235, 240,
+                       255);
+        if (!song.artist.empty())
+            font::drawText(app.renderer, 96, y + 38, 1, fitText(song.artist, 1, 600), 150, 170, 200);
+
+        std::snprintf(number, sizeof number, "%d CHART%s", static_cast<int>(song.charts.size()),
+                      song.charts.size() == 1 ? "" : "S");
+        font::drawTextAligned(app.renderer, kWidth - 24, y + 20, 1, font::Align::Right, number, 130,
+                              160, 200);
+    }
+
+    char counter[64];
+    std::snprintf(counter, sizeof counter, "%d SONGS", static_cast<int>(app.songs.size()));
+    font::drawTextAligned(app.renderer, kWidth - 24, 36, 1, font::Align::Right, counter, 150, 200, 230);
+
+    drawFooter(app, "UP/DOWN: MOVE   " + padName(g_menu.confirm) + ": OPEN   " + padName(g_menu.assist) +
+                       ": ASSIST   " + padName(g_menu.keyConfig) + ": KEY CONFIG   PLUS: QUIT");
+}
+
+void renderInfo(App& app) {
+    SDL_SetRenderDrawColor(app.renderer, 8, 10, 18, 255);
+    SDL_RenderClear(app.renderer);
+
+    const bms::Song* song = currentSong(app);
+    drawHeader(app, song ? fitText(song->title, 2, kWidth - 80) : std::string("CHART INFO"));
+
+    int y = 84;
+    auto line = [&](const std::string& label, const std::string& value) {
+        font::drawText(app.renderer, 40, y + 2, 1, label, 130, 150, 190);
+        font::drawText(app.renderer, 260, y, 1, fitText(value, 1, kWidth - 300), 235, 240, 255);
+        y += 26;
+    };
+
+    // ---- chart list ---------------------------------------------------------
+    if (song) {
+        font::drawText(app.renderer, 40, y, 1, "CHARTS", 120, 160, 200);
+        y += 24;
+        for (size_t i = 0; i < song->charts.size(); i++) {
+            const bms::Entry& chart = song->charts[i];
+            const int rowY = y + static_cast<int>(i) * 26;
+            if (static_cast<int>(i) == app.chartCursor)
+                drawRect(app.renderer, 30, rowY - 3, 700, 24, 40, 70, 120, 200);
+            font::drawText(app.renderer, 40, rowY, 1, fitText(chart.title, 1, 640), 225, 232, 245);
+        }
+        y += static_cast<int>(song->charts.size()) * 26 + 16;
+    }
+
+    // ---- options ------------------------------------------------------------
+    font::drawText(app.renderer, 40, y, 1, "OPTIONS", 120, 160, 200);
+    y += 24;
+    line("ASSIST", app.assistLine ? "ON" : "OFF");
+    line("SPEED", std::to_string(static_cast<int>(speedFactor(app) * 10) / 10) + "." +
+                      std::to_string(static_cast<int>(speedFactor(app) * 10) % 10) + "x");
+    line("RANDOM", randomName(app.randomMode));
+    line("GAUGE", gaugeName(app.gaugeMode));
+
+    // ---- details of the highlighted chart -----------------------------------
+    const bms::Entry* entry = currentEntry(app);
+    if (entry) {
+        y += 10;
+        font::drawText(app.renderer, 40, y, 1, "DETAILS", 120, 160, 200);
+        y += 24;
+        line("FILE", entry->path);
+        if (!app.infoError.empty()) {
+            font::drawText(app.renderer, 40, y, 1, "ERROR: " + app.infoError, 255, 140, 140);
+        } else {
+            char buf[128];
+            std::snprintf(buf, sizeof buf, "%d notes   BPM %d   %s", app.chart.scoredNoteCount,
+                          static_cast<int>(app.chart.bpm + 0.5),
+                          bms::formatTime(app.chart.lengthMs).c_str());
+            font::drawText(app.renderer, 40, y, 1, buf, 200, 210, 230);
+        }
+    }
+
+    drawFooter(app, "UP/DOWN: CHART   LEFT/RIGHT: OPTION   " + padName(g_menu.confirm) +
+                       ": PLAY   " + padName(g_menu.back) + ": BACK");
+}
+
+void renderResult(App& app) {
+    SDL_SetRenderDrawColor(app.renderer, 8, 10, 18, 255);
+    SDL_RenderClear(app.renderer);
+    drawHeader(app, app.result.failed ? "FAILED" : "RESULT");
+
+    font::drawText(app.renderer, 60, 120, 2, fitText(app.result.title, 2, kWidth - 120), 235, 240,
+                   255);
+
+    int y = 220;
+    auto row = [&](const std::string& label, const std::string& value, Uint8 r, Uint8 g, Uint8 b) {
+        font::drawText(app.renderer, 60, y, 1, label, 130, 150, 190);
+        font::drawText(app.renderer, 320, y, 2, value, r, g, b);
+        y += 52;
+    };
+
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%d", app.result.exScore);
+    row("EX SCORE", buf, 120, 200, 255);
+    std::snprintf(buf, sizeof buf, "%.2f%%", app.result.accuracy);
+    row("ACCURACY", buf, 200, 230, 255);
+    std::snprintf(buf, sizeof buf, "%d", app.result.maxCombo);
+    row("MAX COMBO", buf, 255, 235, 160);
+
+    const char* names[5] = {"PGREAT", "GREAT", "GOOD", "BAD", "POOR"};
+    const Uint8 colors[5][3] = {{120, 220, 255}, {150, 255, 170}, {255, 230, 140}, {255, 160, 120},
+                                {255, 120, 120}};
+    for (int i = 0; i < 5; i++) {
+        std::snprintf(buf, sizeof buf, "%d", app.result.counts[i]);
+        font::drawText(app.renderer, 700, 220 + i * 40, 1, names[i], 130, 150, 190);
+        font::drawText(app.renderer, 860, 216 + i * 40, 1, buf, colors[i][0], colors[i][1],
+                       colors[i][2]);
+    }
+
+    drawFooter(app, padName(g_menu.confirm) + "/" + padName(g_menu.back) + ": BACK TO LIST");
+}
+
 // ---------------------------------------------------------------------- play
 
 judge::Windows g_windows;
@@ -483,6 +592,23 @@ void stepLoad(App& app) {
     s.autoplay = app.preAutoplay;
     s.laneCount = l.laneCount;
 
+    // Lane randomisation: mirror flips the keys inside each player side, random
+    // shuffles them with a fixed seed so a replay looks the same.
+    if (app.randomMode != 0) {
+        int map[bms::kLaneCount];
+        for (int i = 0; i < bms::kLaneCount; i++) map[i] = i;
+        for (int side = 0; side < bms::kLaneCount; side += 8) {
+            if (app.randomMode == 1) {
+                for (int k = 0; k < 7; k++) map[side + 1 + k] = side + 7 - k;
+            } else {
+                static const int kOrder[7] = {4, 1, 6, 3, 2, 7, 5};
+                for (int k = 0; k < 7; k++) map[side + 1 + k] = side + kOrder[k];
+            }
+        }
+        for (bms::Note& n : s.chart.notes)
+            if (n.lane >= 0 && n.lane < bms::kLaneCount) n.lane = map[n.lane];
+    }
+
     std::printf("play: %d keysounds loaded, %d failed\n",
                 static_cast<int>(l.queue.size() - l.failed), static_cast<int>(l.failed));
 
@@ -538,12 +664,15 @@ void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound) {
         p.combo++;
         if (p.combo > p.maxCombo) p.maxCombo = p.combo;
     }
+    // Easy softens the penalties, hard doubles them.
+    const float gainMul = (app.gaugeMode == 1) ? 1.6f : 1.0f;
+    const float lossMul = (app.gaugeMode == 1) ? 0.5f : ((app.gaugeMode == 2) ? 2.0f : 1.0f);
     switch (r) {
-        case judge::Result::Perfect: p.gauge += 0.10f; break;
-        case judge::Result::Great: p.gauge += 0.04f; break;
+        case judge::Result::Perfect: p.gauge += 0.10f * gainMul; break;
+        case judge::Result::Great: p.gauge += 0.04f * gainMul; break;
         case judge::Result::Good: break;
-        case judge::Result::Bad: p.gauge -= 0.50f; break;
-        default: p.gauge -= 2.00f; break;
+        case judge::Result::Bad: p.gauge -= 0.50f * lossMul; break;
+        default: p.gauge -= 2.00f * lossMul; break;
     }
     if (p.gauge > 100.0f) p.gauge = 100.0f;
     if (p.gauge < 0.0f) p.gauge = 0.0f;
@@ -584,12 +713,21 @@ void pressLane(App& app, int lane) {
 // Called when the chart runs out: stops everything and leaves the play screen.
 void finishPlay(App& app) {
     PlaySession& p = app.play;
+    const int total = p.chart.scoredNoteCount > 0 ? p.chart.scoredNoteCount : 1;
+
+    app.result.title = p.chart.title;
+    app.result.exScore = p.exScore;
+    for (int i = 0; i < 5; i++) app.result.counts[i] = p.counts[i];
+    app.result.maxCombo = p.maxCombo;
+    app.result.accuracy = 100.0 * static_cast<double>(p.exScore) / (2.0 * static_cast<double>(total));
+    app.result.failed = p.gauge <= 0.0f;
+
     std::printf("play: finished  score=%d  pg=%d gr=%d gd=%d bd=%d pr=%d\n", p.exScore,
                 p.counts[0], p.counts[1], p.counts[2], p.counts[3], p.counts[4]);
     audio::stopAll();
     bga::shutdown(app.bgaPlayer);
     app.play = PlaySession{};
-    app.screen = Screen::List;
+    app.screen = Screen::Result;
 }
 
 void updatePlay(App& app) {
@@ -685,6 +823,7 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     const int judgeY = textured ? sk.judgeY : kJudgeLineY;
     const int laneY = textured ? sk.laneY : 0;
     const int laneH = textured ? sk.laneH : judgeY;
+    const double pixelsPerMs = kPixelsPerMs * speedFactor(app);
     const int lanes = laneCountOf(app);
     const int keys = lanes - 1;
 
@@ -815,7 +954,7 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         const int w = laneWidth - 8;  // small border gap around the note
         const int noteH = textured ? sk.noteHeight : 18;
         const int nx = x + (laneWidth - w) / 2;
-        const int y = judgeY - static_cast<int>(delta * kPixelsPerMs) - noteH / 2;
+        const int y = judgeY - static_cast<int>(delta * pixelsPerMs) - noteH / 2;
         if (y < laneY || y > judgeY + 8) continue;
 
         if (textured && sk.note[slot]) {
@@ -1043,7 +1182,7 @@ void renderPlay(App& app) {
 
     const int judgeY = app.skin.loaded ? app.skin.judgeY : kJudgeLineY;
     const int laneY = app.skin.loaded ? app.skin.laneY : 72;
-    const double windowMs = static_cast<double>(judgeY - laneY) / kPixelsPerMs;
+    const double windowMs = static_cast<double>(judgeY - laneY) / (kPixelsPerMs * speedFactor(app));
     if (!p.error.empty()) {
         font::drawText(app.renderer, 40, 200, 2, "PLAYBACK ERROR", 255, 120, 120);
         font::drawText(app.renderer, 40, 250, 1, p.error, 255, 170, 170);
@@ -1140,21 +1279,29 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
     if (app.screen == Screen::Info) {
         if (key == SDLK_RETURN || key == SDLK_SPACE) beginLoad(app);
         else if (key == SDLK_y) app.preAutoplay = !app.preAutoplay;
-        else if (key == SDLK_LEFT) app.fieldPos = (app.fieldPos + 2) % 3;
-        else if (key == SDLK_RIGHT) app.fieldPos = (app.fieldPos + 1) % 3;
+        else if (key == SDLK_LEFT) app.speedIdx = (app.speedIdx + 4) % 5;
+        else if (key == SDLK_RIGHT) app.speedIdx = (app.speedIdx + 1) % 5;
+        else if (key == SDLK_r) app.randomMode = (app.randomMode + 1) % 3;
+        else if (key == SDLK_g) app.gaugeMode = (app.gaugeMode + 1) % 3;
+        else if (key == SDLK_a) app.assistLine = !app.assistLine;
         else if (key == SDLK_b || key == SDLK_BACKSPACE) app.screen = Screen::List;
         return;
     }
+    if (app.screen == Screen::Result) {
+        app.screen = Screen::List;
+        return;
+    }
     if (key == SDLK_UP) {
-        if (!app.entries.empty())
-            app.cursor = (app.cursor + static_cast<int>(app.entries.size()) - 1) %
-                         static_cast<int>(app.entries.size());
+        if (!app.songs.empty())
+            app.songCursor = (app.songCursor + static_cast<int>(app.songs.size()) - 1) %
+                             static_cast<int>(app.songs.size());
     } else if (key == SDLK_DOWN) {
-        if (!app.entries.empty())
-            app.cursor = (app.cursor + 1) % static_cast<int>(app.entries.size());
+        if (!app.songs.empty())
+            app.songCursor = (app.songCursor + 1) % static_cast<int>(app.songs.size());
     } else if (key == SDLK_y) {
         app.assistLine = !app.assistLine;
     } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
+        app.chartCursor = 0;
         openChart(app);
     } else if (key == SDLK_q) {
         app.running = false;
@@ -1242,25 +1389,46 @@ void handlePadButton(App& app, Uint8 button) {
         return;
     }
     if (app.screen == Screen::Info) {
-        if (button == g_menu.confirm) beginLoad(app);
-        else if (button == g_menu.assist) app.preAutoplay = !app.preAutoplay;
-        else if (button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) app.fieldPos = (app.fieldPos + 2) % 3;
-        else if (button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) app.fieldPos = (app.fieldPos + 1) % 3;
-        else if (button == g_menu.back) app.screen = Screen::List;
+        const bms::Song* song = currentSong(app);
+        const int charts = song ? static_cast<int>(song->charts.size()) : 0;
+        if (button == g_menu.confirm) {
+            beginLoad(app);
+        } else if (button == SDL_CONTROLLER_BUTTON_DPAD_UP && charts > 0) {
+            app.chartCursor = (app.chartCursor + charts - 1) % charts;
+            openChart(app);
+        } else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN && charts > 0) {
+            app.chartCursor = (app.chartCursor + 1) % charts;
+            openChart(app);
+        } else if (button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) {
+            app.speedIdx = (app.speedIdx + 4) % 5;
+        } else if (button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) {
+            app.speedIdx = (app.speedIdx + 1) % 5;
+        } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
+            app.randomMode = (app.randomMode + 1) % 3;
+        } else if (button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
+            app.gaugeMode = (app.gaugeMode + 1) % 3;
+        } else if (button == g_menu.back) {
+            app.screen = Screen::List;
+        }
+        return;
+    }
+    if (app.screen == Screen::Result) {
+        app.screen = Screen::List;
         return;
     }
     if (button == SDL_CONTROLLER_BUTTON_DPAD_UP) {
-        if (!app.entries.empty())
-            app.cursor = (app.cursor + static_cast<int>(app.entries.size()) - 1) %
-                         static_cast<int>(app.entries.size());
+        if (!app.songs.empty())
+            app.songCursor = (app.songCursor + static_cast<int>(app.songs.size()) - 1) %
+                             static_cast<int>(app.songs.size());
     } else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
-        if (!app.entries.empty())
-            app.cursor = (app.cursor + 1) % static_cast<int>(app.entries.size());
+        if (!app.songs.empty())
+            app.songCursor = (app.songCursor + 1) % static_cast<int>(app.songs.size());
     } else if (button == g_menu.assist) {
         app.assistLine = !app.assistLine;
     } else if (button == g_menu.keyConfig) {
         app.screen = Screen::Keys;
     } else if (button == g_menu.confirm || button == SDL_CONTROLLER_BUTTON_A) {
+        app.chartCursor = 0;
         openChart(app);
     }
 }
@@ -1398,8 +1566,11 @@ bool init(App& app, const std::string& root) {
         }
     }
 
-    bms::scanFolder(root, app.entries, 3);
-    std::printf("bms-nx: %d charts under %s\n", static_cast<int>(app.entries.size()), root.c_str());
+    bms::scanSongs(root, app.songs, 3);
+    int chartCount = 0;
+    for (const bms::Song& song : app.songs) chartCount += static_cast<int>(song.charts.size());
+    std::printf("bms-nx: %d songs / %d charts under %s\n", static_cast<int>(app.songs.size()),
+                chartCount, root.c_str());
     return true;
 }
 
@@ -1512,6 +1683,9 @@ int main(int argc, char** argv) {
                 break;
             case Screen::Keys:
                 renderKeys(app);
+                break;
+            case Screen::Result:
+                renderResult(app);
                 break;
             case Screen::Loading:
                 stepLoad(app);
