@@ -249,3 +249,13 @@ lane_<lane>.png → lane.png
 | 结算界面 | 未接入 |
 
 选歌/标题/结算的皮肤键名我会沿用同一套 `[textures]` 风格，等前三屏稳定后加。
+
+---
+
+## BGA 视频格式
+
+机内解码器是 **MPEG-1**（pl_mpeg）。要求：
+
+- **MPEG-1 视频**，推荐 **裸基本流**（文件以 `00 00 01 B3` 开头）——`tools/convert_bga.py` 现在就是这种输出；
+- **MPEG-2** 会被检测并拒绝（日志 `is MPEG-2; only MPEG-1 is supported`），不会花屏；
+- 旧格式（AVI/WMV/MP4）先用转换工具转成 `.mpg`，游戏会同名自动取用。

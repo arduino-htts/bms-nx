@@ -111,6 +111,9 @@ def convert(ffmpeg: pathlib.Path, src: pathlib.Path, quality: int, dry_run: bool
         "-pix_fmt", "yuv420p",
         "-vf", "scale=trunc(iw/16)*16:trunc(ih/16)*16",
         "-an",
+        # Raw MPEG-1 elementary stream: the console's decoder reads this without
+        # needing to demux a program stream.
+        "-f", "mpeg1video",
         str(out_path),
     ]
     result = subprocess.run(cmd)
