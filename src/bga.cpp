@@ -30,6 +30,32 @@ SDL_Texture* loadTexture(SDL_Renderer* renderer, const std::string& path) {
     return tex;
 }
 
+// MPEG-2 carries a sequence extension start code right after the sequence
+// header; pl_mpeg decodes MPEG-1 only, and feeding it MPEG-2 produces garbage on
+// screen, so those files are rejected up front.
+bool looksLikeMpeg2(const std::string& path) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    unsigned char buffer[4096];
+    const size_t got = std::fread(buffer, 1, sizeof buffer, f);
+    std::fclose(f);
+
+    size_t seq = std::string::npos;
+    for (size_t i = 0; i + 3 < got; i++) {
+        if (buffer[i] == 0 && buffer[i + 1] == 0 && buffer[i + 2] == 1 && buffer[i + 3] == 0xB3) {
+            seq = i;
+            break;
+        }
+    }
+    if (seq == std::string::npos) return false;
+    const size_t limit = std::min(got, seq + 64);
+    for (size_t i = seq + 4; i + 3 < limit; i++) {
+        if (buffer[i] == 0 && buffer[i + 1] == 0 && buffer[i + 2] == 1 && buffer[i + 3] == 0xB5)
+            return true;
+    }
+    return false;
+}
+
 bool isVideoPath(const std::string& path) {
     if (path.size() < 4) return false;
     std::string ext;
@@ -108,6 +134,11 @@ void stopVideo(Player& player) {
 // decoder expects them.
 bool startVideo(Player& player, const std::string& path, double startMs) {
     stopVideo(player);
+
+    if (looksLikeMpeg2(path)) {
+        std::printf("bga: %s is MPEG-2; only MPEG-1 is supported (re-export it)\n", path.c_str());
+        return false;
+    }
 
     auto finish = [&](void* handle, int mode, int w, int h) -> bool {
         SDL_Texture* tex = SDL_CreateTexture(player.renderer, SDL_PIXELFORMAT_RGBA32,

@@ -91,14 +91,18 @@ def ensure_ffmpeg(allow_download: bool) -> pathlib.Path | None:
     return download_ffmpeg()
 
 
-def convert(ffmpeg: pathlib.Path, src: pathlib.Path, quality: int, dry_run: bool) -> bool:
+def convert(ffmpeg: pathlib.Path, src: pathlib.Path, quality: int, dry_run: bool,
+            in_place: bool = False) -> bool:
     dest = src.with_suffix(OUTPUT_EXT)
-    if dest.exists() and dest.stat().st_mtime >= src.stat().st_mtime:
+    if dest.exists() and dest != src and dest.stat().st_mtime >= src.stat().st_mtime:
         print(f"skip   {src.name}: {dest.name} already up to date")
         return False
     print(f"{'would ' if dry_run else ''}convert {src.name} -> {dest.name}")
     if dry_run:
         return True
+    # A .mpg input is re-encoded through a temporary file so the source survives
+    # until the new encode is complete.
+    out_path = dest.with_suffix(".tmp.mpg") if in_place else dest
     cmd = [
         str(ffmpeg), "-y", "-loglevel", "error",
         "-i", str(src),
@@ -107,12 +111,16 @@ def convert(ffmpeg: pathlib.Path, src: pathlib.Path, quality: int, dry_run: bool
         "-pix_fmt", "yuv420p",
         "-vf", "scale=trunc(iw/16)*16:trunc(ih/16)*16",
         "-an",
-        str(dest),
+        str(out_path),
     ]
     result = subprocess.run(cmd)
     if result.returncode != 0:
         print(f"  failed with code {result.returncode}")
+        if out_path != dest and out_path.exists():
+            out_path.unlink()
         return dest.exists()
+    if out_path != dest:
+        out_path.replace(dest)
     print(f"  wrote {dest.name} ({dest.stat().st_size // 1024} KB)")
     return True
 
@@ -123,6 +131,8 @@ def main() -> int:
     ap.add_argument("--quality", type=int, default=4, help="mpeg1 qscale, 2 best .. 31")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-download", action="store_true", help="never fetch ffmpeg")
+    ap.add_argument("--reencode", action="store_true",
+                    help="also re-encode existing .mpg files (for MPEG-2 clips)")
     args = ap.parse_args()
 
     if hasattr(sys.stdout, "reconfigure"):
@@ -133,7 +143,10 @@ def main() -> int:
         print(f"no such folder: {root}")
         return 2
 
-    targets = [p for p in root.rglob("*") if p.suffix.lower() in VIDEO_EXT]
+    exts = set(VIDEO_EXT)
+    if args.reencode:
+        exts |= {".mpg", ".mpeg"}
+    targets = [p for p in root.rglob("*") if p.suffix.lower() in exts]
     if not targets:
         print(f"no AVI/WMV/MP4 files under {root}")
         return 0
@@ -148,7 +161,8 @@ def main() -> int:
 
     converted = 0
     for src in targets:
-        if convert(ffmpeg or pathlib.Path("ffmpeg"), src, args.quality, args.dry_run):
+        in_place = src.suffix.lower() in {".mpg", ".mpeg"}
+        if convert(ffmpeg or pathlib.Path("ffmpeg"), src, args.quality, args.dry_run, in_place):
             converted += 1
     print(f"\n{converted} file(s) handled")
     return 0
