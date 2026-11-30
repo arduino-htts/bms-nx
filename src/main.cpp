@@ -651,7 +651,11 @@ void drawJudgeAndCombo(App& app, int fieldLeft, int fieldWidth) {
         for (const char* c = text; *c; c++) {
             const int d = *c - '0';
             if (d < 0 || d > 9) continue;
-            if (sk.loaded && sk.combo) {
+            if (sk.loaded && sk.comboImg[d]) {
+                skin::draw(app.renderer, sk.comboImg[d],
+                           skin::Rect{x, y, static_cast<int>(cw * cs),
+                                      static_cast<int>(ch * cs)});
+            } else if (sk.loaded && sk.combo) {
                 skin::drawFrame(app.renderer, sk.combo, d, sk.comboFrames,
                                 skin::Rect{x, y, static_cast<int>(cw * cs),
                                            static_cast<int>(ch * cs)});
@@ -672,7 +676,9 @@ void drawJudgeAndCombo(App& app, int fieldLeft, int fieldWidth) {
         const int d = *c - '0';
         if (d < 0 || d > 9) continue;
         const int dx = x + (c - text) * cw;
-        if (sk.loaded && sk.combo) {
+        if (sk.loaded && sk.comboImg[d]) {
+            skin::draw(app.renderer, sk.comboImg[d], skin::Rect{dx, y, cw, ch});
+        } else if (sk.loaded && sk.combo) {
             skin::drawFrame(app.renderer, sk.combo, d, sk.comboFrames,
                             skin::Rect{dx, y, cw, ch}, 255, 255, 255, 255);
         } else {

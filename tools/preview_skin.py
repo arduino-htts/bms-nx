@@ -195,10 +195,11 @@ def main():
         jy = (judge_y - 96) if judge_style == "ez2" else judge_text_y
         canvas.alpha_composite(frame, (center_x - judge_w // 2, jy))
 
+    digits_single = [open_png(args.skin / f"combo_{d}.png") for d in range(10)]
     combo = open_png(args.skin / "combo.png")
-    if combo:
+    if any(digits_single) or combo:
         frames = get_int(cfg, "textures", "combo_frames", 10)
-        fw = combo.width // frames
+        fw = (combo.width // frames) if combo else 0
         if judge_style == "ez2":
             # On the lanes near the top of the playfield, centred.
             cx = center_x - (combo_w * 3) // 2
@@ -209,8 +210,12 @@ def main():
             cy = judge_text_y + 4
         x = cx
         for digit in [1, 2, 3]:
-            cell = combo.crop((digit * fw, 0, (digit + 1) * fw, combo.height)).resize(
-                (combo_w, combo_h), Image.LANCZOS)
+            cell = digits_single[digit]
+            if cell is None and combo:
+                cell = combo.crop((digit * fw, 0, (digit + 1) * fw, combo.height))
+            if cell is None:
+                continue
+            cell = cell.resize((combo_w, combo_h), Image.LANCZOS)
             canvas.alpha_composite(cell, (x, cy))
             x += combo_w
 

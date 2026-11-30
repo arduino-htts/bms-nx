@@ -170,7 +170,25 @@ lane_inset = 0           ; 轨道左右内缩（露出背后的 panel）
 panel_layer = back       ; back = 面板在轨道下，front = 盖在轨道上
 ```
 
-### 8. Combo 数字 `combo.png`
+### 8. Combo 数字：10 张单图（推荐）或整张 `combo.png`
+
+**方式 A —— 单图（推荐）**
+
+```
+combo_0.png  combo_1.png  …  combo_9.png
+```
+
+有单图就不读整张图；尺寸由 `combo_size = 宽,高` 决定（默认 36,56）。
+
+**方式 B —— 整张 sprite sheet**
+
+10 个数字横向排列（0–9）：
+
+```ini
+combo_frames = 10
+```
+
+单图优先，缺失的数字才回退到 sheet 的对应格。
 **10 个数字横向排列**（0–9），每个宽度 = 图片宽 / 10。
 
 ```ini

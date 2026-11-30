@@ -76,7 +76,9 @@ struct Skin {
     // One image per judgement, which is easier to author than a sheet.
     // Order: PGREAT, GREAT, GOOD, BAD, POOR.
     SDL_Texture* judgeImg[5] = {nullptr};
-    SDL_Texture* combo = nullptr;
+    SDL_Texture* combo = nullptr;  // sprite sheet fallback
+    // One image per digit, easier to author than a 10 frame strip.
+    SDL_Texture* comboImg[10] = {nullptr};
 
     int explosionFrames = 8;
     int explosionFrameMs = 40;

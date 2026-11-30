@@ -213,6 +213,15 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     }
     out.combo = loadNamed("textures.combo");
 
+    // Individual digit images win over the 10 frame sheet.
+    for (int digit = 0; digit < 10; digit++) {
+        const std::string path = dir + "/combo_" + std::to_string(digit) + ".png";
+        if (FILE* f = std::fopen(path.c_str(), "rb")) {
+            std::fclose(f);
+            out.comboImg[digit] = loadTexture(renderer, path);
+        }
+    }
+
     // White keys (1, 3, 5, 7) and black keys (2, 4, 6) can each be drawn once
     // and reused for the rest of their parity.
     {
@@ -287,6 +296,7 @@ void unload(Skin& s) {
     drop(s.judge);
     for (int i = 0; i < 5; i++) drop(s.judgeImg[i]);
     drop(s.combo);
+    for (int i = 0; i < 10; i++) drop(s.comboImg[i]);
     s.loaded = false;
 }
 
