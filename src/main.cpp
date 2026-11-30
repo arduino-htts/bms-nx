@@ -104,6 +104,9 @@ struct PlaySession {
     std::vector<std::vector<size_t>> laneNotes;  // note indices per lane, time sorted
     std::vector<size_t> laneCursor;              // first unjudged note per lane
     std::vector<unsigned char> judged;
+    // A press plays the note's key sound immediately, whatever the timing; the
+    // note itself stays around purely for judging.
+    std::vector<unsigned char> soundPlayed;
     bool autoplay = false;
     int combo = 0;
     int maxCombo = 0;
@@ -818,6 +821,7 @@ void stepLoad(App& app) {
     s.laneNotes.assign(bms::kLaneCount, {});
     s.laneCursor.assign(bms::kLaneCount, 0);
     s.judged.assign(s.chart.notes.size(), 0);
+    s.soundPlayed.assign(s.chart.notes.size(), 0);
     for (size_t i = 0; i < s.chart.notes.size(); i++) {
         const int lane = s.chart.notes[i].lane;
         if (lane >= 0 && lane < bms::kLaneCount) s.laneNotes[static_cast<size_t>(lane)].push_back(i);
@@ -907,6 +911,7 @@ void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound) {
     }
 
     const bms::Note& n = p.chart.notes[noteIndex];
+    if (noteIndex < p.soundPlayed.size()) p.soundPlayed[noteIndex] = 1;
     if (playSound && n.wav > 0 && static_cast<size_t>(n.wav) < p.sounds.size()) {
         const wav::Sample& sample = p.sounds[static_cast<size_t>(n.wav)];
         if (sample.frames > 0) audio::trigger(&sample, 1.0f, false);
@@ -925,10 +930,23 @@ void pressLane(App& app, int lane) {
 
     const size_t index = list[cursor];
     const double delta = p.nowMs - p.chart.notes[index].timeMs;  // + is late
-    if (delta < -g_windows.bad) return;  // far too early: not a hit for this note
+
+    // The key sound belongs to the press, not to the judgement: pressing the key
+    // plays it straight away even if the note is still far off, which is how a
+    // BMS player expects to "play" the music.
+    if (index < p.soundPlayed.size() && !p.soundPlayed[index]) {
+        p.soundPlayed[index] = 1;
+        const bms::Note& n = p.chart.notes[index];
+        if (n.wav > 0 && static_cast<size_t>(n.wav) < p.sounds.size()) {
+            const wav::Sample& sample = p.sounds[static_cast<size_t>(n.wav)];
+            if (sample.frames > 0) audio::trigger(&sample, 1.0f, false);
+        }
+    }
+
+    if (delta < -g_windows.bad) return;  // too early to count as a hit
     const judge::Result r = judge::classify(delta, g_windows);
     if (r == judge::Result::Poor) return;
-    applyJudge(app, index, r, true);
+    applyJudge(app, index, r, false);
 }
 
 // Called when the chart runs out: stops everything and leaves the play screen.
