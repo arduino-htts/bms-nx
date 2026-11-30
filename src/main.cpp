@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cctype>
 #include <cstring>
+#include <random>
 #include <cstdio>
 #include <fstream>
 
@@ -229,6 +230,7 @@ const char* randomName(int mode) {
     switch (mode) {
         case 1: return "MIRROR";
         case 2: return "RANDOM";
+        case 3: return "S-RANDOM";
         default: return "OFF";
     }
 }
@@ -581,6 +583,40 @@ void stepLoad(App& app) {
     // Done: hand the decoded samples to a play session.
     PlaySession s;
     s.chart = std::move(l.chart);
+
+    // Lane randomisation happens before the per-lane index is built, otherwise
+    // judgement would still look at the old lanes while the notes render in the
+    // new ones (presses were missing every note).
+    if (app.randomMode != 0) {
+        std::mt19937 rng(std::random_device{}());
+        if (app.randomMode == 1) {  // mirror
+            for (bms::Note& n : s.chart.notes) {
+                const int side = n.lane & ~7;
+                const int slot = n.lane - side;
+                if (slot >= 1 && slot <= 7) n.lane = side + (8 - slot);
+            }
+        } else if (app.randomMode == 2) {  // random: one permutation per side
+            for (int side = 0; side < bms::kLaneCount; side += 8) {
+                int order[7] = {1, 2, 3, 4, 5, 6, 7};
+                std::shuffle(order, order + 7, rng);
+                int map[8];
+                for (int k = 0; k < 7; k++) map[1 + k] = side + order[k];
+                for (bms::Note& n : s.chart.notes) {
+                    if (n.lane >= side + 1 && n.lane <= side + 7) {
+                        const int slot = n.lane - side;
+                        n.lane = map[slot];
+                    }
+                }
+            }
+        } else if (app.randomMode == 3) {  // S-random: each note moves on its own
+            std::uniform_int_distribution<int> pick(1, 7);
+            for (bms::Note& n : s.chart.notes) {
+                const int side = n.lane & ~7;
+                const int slot = n.lane - side;
+                if (slot >= 1 && slot <= 7) n.lane = side + pick(rng);
+            }
+        }
+    }
     s.sounds = std::move(l.sounds);
     s.laneNotes.assign(bms::kLaneCount, {});
     s.laneCursor.assign(bms::kLaneCount, 0);
@@ -591,23 +627,6 @@ void stepLoad(App& app) {
     }
     s.autoplay = app.preAutoplay;
     s.laneCount = l.laneCount;
-
-    // Lane randomisation: mirror flips the keys inside each player side, random
-    // shuffles them with a fixed seed so a replay looks the same.
-    if (app.randomMode != 0) {
-        int map[bms::kLaneCount];
-        for (int i = 0; i < bms::kLaneCount; i++) map[i] = i;
-        for (int side = 0; side < bms::kLaneCount; side += 8) {
-            if (app.randomMode == 1) {
-                for (int k = 0; k < 7; k++) map[side + 1 + k] = side + 7 - k;
-            } else {
-                static const int kOrder[7] = {4, 1, 6, 3, 2, 7, 5};
-                for (int k = 0; k < 7; k++) map[side + 1 + k] = side + kOrder[k];
-            }
-        }
-        for (bms::Note& n : s.chart.notes)
-            if (n.lane >= 0 && n.lane < bms::kLaneCount) n.lane = map[n.lane];
-    }
 
     std::printf("play: %d keysounds loaded, %d failed\n",
                 static_cast<int>(l.queue.size() - l.failed), static_cast<int>(l.failed));
@@ -1281,7 +1300,7 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
         else if (key == SDLK_y) app.preAutoplay = !app.preAutoplay;
         else if (key == SDLK_LEFT) app.speedIdx = (app.speedIdx + 4) % 5;
         else if (key == SDLK_RIGHT) app.speedIdx = (app.speedIdx + 1) % 5;
-        else if (key == SDLK_r) app.randomMode = (app.randomMode + 1) % 3;
+        else if (key == SDLK_r) app.randomMode = (app.randomMode + 1) % 4;
         else if (key == SDLK_g) app.gaugeMode = (app.gaugeMode + 1) % 3;
         else if (key == SDLK_a) app.assistLine = !app.assistLine;
         else if (key == SDLK_b || key == SDLK_BACKSPACE) app.screen = Screen::List;
@@ -1404,7 +1423,7 @@ void handlePadButton(App& app, Uint8 button) {
         } else if (button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) {
             app.speedIdx = (app.speedIdx + 1) % 5;
         } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
-            app.randomMode = (app.randomMode + 1) % 3;
+            app.randomMode = (app.randomMode + 1) % 4;
         } else if (button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
             app.gaugeMode = (app.gaugeMode + 1) % 3;
         } else if (button == g_menu.back) {
