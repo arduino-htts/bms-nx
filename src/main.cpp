@@ -1062,11 +1062,10 @@ void pressLane(App& app, int lane) {
     const size_t index = list[cursor];
     const double delta = p.nowMs - p.chart.notes[index].timeMs;  // + is late
 
-    // The key sound belongs to the press, not to the judgement: pressing the key
-    // plays it straight away even if the note is still far off, which is how a
-    // BMS player expects to "play" the music.
-    if (index < p.soundPlayed.size() && !p.soundPlayed[index]) {
-        p.soundPlayed[index] = 1;
+    // The key sound belongs entirely to the press: every press sounds the current
+    // key, as many times as the player presses, whether the timing is perfect or
+    // nowhere near. A miss therefore also produces the sound it actually played.
+    {
         const bms::Note& n = p.chart.notes[index];
         if (n.wav > 0 && static_cast<size_t>(n.wav) < p.sounds.size()) {
             const wav::Sample& sample = p.sounds[static_cast<size_t>(n.wav)];
