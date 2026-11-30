@@ -113,6 +113,10 @@ struct PlaySession {
     double laneHitMs[bms::kLaneCount] = {0};      // beam: follows the button
     double laneBurstMs[bms::kLaneCount] = {0};    // explosion: follows a hit
     bool laneHeld[bms::kLaneCount] = {false};
+    // Where each lane was drawn this frame, so effects can be painted on top.
+    int laneScreenX[bms::kLaneCount] = {0};
+    int laneScreenW[bms::kLaneCount] = {0};
+    int laneJudgeY = 0;
     // Switch triggers are digital and some firmware never reports the release,
     // so axis holds expire unless they are refreshed.
     bool laneHeldByAxis[bms::kLaneCount] = {false};
@@ -577,10 +581,27 @@ void pressLane(App& app, int lane) {
     applyJudge(app, index, r, true);
 }
 
+// Called when the chart runs out: stops everything and leaves the play screen.
+void finishPlay(App& app) {
+    PlaySession& p = app.play;
+    std::printf("play: finished  score=%d  pg=%d gr=%d gd=%d bd=%d pr=%d\n", p.exScore,
+                p.counts[0], p.counts[1], p.counts[2], p.counts[3], p.counts[4]);
+    audio::stopAll();
+    bga::shutdown(app.bgaPlayer);
+    app.play = PlaySession{};
+    app.screen = Screen::List;
+}
+
 void updatePlay(App& app) {
     PlaySession& p = app.play;
     if (!p.error.empty()) return;
     p.nowMs = audio::positionMs() - p.zeroMs;
+
+    // Two seconds of tail after the last measure, then back to the list.
+    if (p.nowMs > p.chart.lengthMs + 2000.0) {
+        finishPlay(app);
+        return;
+    }
     bga::update(app.bgaPlayer, p.nowMs);
 
     // BGM always plays by itself; note keysounds sound on hit (or by autoplay).
@@ -724,6 +745,11 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         const int gap = textured ? sk.laneGap : 2;
         const int x = laneX(slot) + inset;
         const int w = laneW(slot) - gap - 2 * inset;
+        if (laneBase + slot < bms::kLaneCount) {
+            p.laneScreenX[laneBase + slot] = x;
+            p.laneScreenW[laneBase + slot] = w;
+        }
+        p.laneJudgeY = judgeY;
 
         if (textured && sk.lane[slot]) {
             skin::draw(app.renderer, sk.lane[slot], skin::Rect{x, laneY, w, laneH});
@@ -738,21 +764,6 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
 
         const int lane = laneBase + slot;
         const double since = nowMs - p.laneHitMs[lane];
-        if (textured && sk.explosion && sk.explosionFrames > 0) {
-            const double burst = nowMs - p.laneBurstMs[lane];
-            const double total = sk.explosionFrames * sk.explosionFrameMs;
-            if (burst >= 0.0 && burst < total) {
-                const int frame = static_cast<int>(burst / std::max(1, sk.explosionFrameMs));
-                const int cx = x + w / 2 - sk.explosionW / 2;
-                const int cy = judgeY - sk.explosionH / 2;
-                // Additive blending makes the dark parts of the sheet vanish
-                // regardless of its alpha, which is what a light effect wants.
-                SDL_SetTextureBlendMode(sk.explosion, SDL_BLENDMODE_ADD);
-                skin::drawFrame(app.renderer, sk.explosion, frame, sk.explosionFrames,
-                                skin::Rect{cx, cy, sk.explosionW, sk.explosionH});
-                SDL_SetTextureBlendMode(sk.explosion, SDL_BLENDMODE_BLEND);
-            }
-        }
         const bool held = p.laneHeld[lane];
         if (held || (since >= 0.0 && since < 180.0)) {
             // Full brightness while the button is down, then a short fade.
@@ -1069,9 +1080,27 @@ void renderPlay(App& app) {
     std::snprintf(line, sizeof line, "%d", p.exScore * 1000 / total);
     font::drawText(app.renderer, textX, hudY + 32, 1, line, 235, 240, 255);
 
-    font::drawText(app.renderer, textX, hudY + 60, 1, "ACCURACY", 120, 170, 210);
+    // Hit bursts sit above every other play element.
+    if (app.skin.loaded && app.skin.explosion && app.skin.explosionFrames > 0) {
+        const skin::Skin& sk = app.skin;
+        const double total = sk.explosionFrames * sk.explosionFrameMs;
+        SDL_SetTextureBlendMode(sk.explosion, SDL_BLENDMODE_ADD);
+        for (int lane = 0; lane < p.laneCount && lane < bms::kLaneCount; lane++) {
+            const double burst = p.nowMs - p.laneBurstMs[lane];
+            if (burst < 0.0 || burst >= total) continue;
+            const int frame = static_cast<int>(burst / std::max(1, sk.explosionFrameMs));
+            const int w = p.laneScreenW[lane] > 0 ? p.laneScreenW[lane] : sk.laneWidth;
+            const int cx = p.laneScreenX[lane] + w / 2 - sk.explosionW / 2;
+            const int cy = p.laneJudgeY - sk.explosionH / 2;
+            skin::drawFrame(app.renderer, sk.explosion, frame, sk.explosionFrames,
+                            skin::Rect{cx, cy, sk.explosionW, sk.explosionH});
+        }
+        SDL_SetTextureBlendMode(sk.explosion, SDL_BLENDMODE_BLEND);
+    }
+
+    font::drawText(app.renderer, textX, hudY + 100, 1, "ACCURACY", 120, 170, 210);
     std::snprintf(line, sizeof line, "%.2f%%", accuracy);
-    font::drawText(app.renderer, textX, hudY + 82, 1, line, 235, 240, 255);
+    font::drawText(app.renderer, textX, hudY + 122, 1, line, 235, 240, 255);
 
 }
 
