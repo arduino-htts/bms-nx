@@ -79,6 +79,8 @@ struct Skin {
     SDL_Texture* judgeLine = nullptr;  // drawn along the judgement position
     // Menu artwork: one shared background, plus a dedicated result background.
     SDL_Texture* menuBg = nullptr;
+    SDL_Texture* selectSong = nullptr;   // right hand list panel
+    SDL_Texture* selectFrame = nullptr;  // full screen frame drawn on top
     SDL_Texture* resultBg = nullptr;
     SDL_Texture* lane[8] = {nullptr};
     SDL_Texture* note[8] = {nullptr};
@@ -106,6 +108,9 @@ struct Skin {
 // ini is missing; `out.loaded` reflects whether anything usable was found.
 bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string& error);
 void unload(Skin& skin);
+
+// Loads a PNG outside the skin layout (song jackets, banners).
+SDL_Texture* loadImage(SDL_Renderer* renderer, const std::string& path);
 
 // Left edge of an 8 lane field. `laneBase` is 0 for 1P, 8 for 2P.
 int fieldLeft(const Skin& skin, int laneBase);

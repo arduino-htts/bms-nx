@@ -152,6 +152,10 @@ bool parseFieldRect(const std::map<std::string, std::string>& v, const char* key
 
 }  // namespace
 
+SDL_Texture* loadImage(SDL_Renderer* renderer, const std::string& path) {
+    return loadTexture(renderer, path);
+}
+
 bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string& error) {
     unload(out);
     out.dir = dir;
@@ -240,6 +244,22 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     // The glow is really the EZ2 assist line, so it keeps its own key.
     out.cover = loadNamed("textures.lane_cover");
     out.menuBg = loadNamed("textures.menu_bg");
+    out.selectSong = loadNamed("textures.select_song");
+    if (!out.selectSong) {
+        const std::string guess = dir + "/select_song.png";
+        if (FILE* f = std::fopen(guess.c_str(), "rb")) {
+            std::fclose(f);
+            out.selectSong = loadTexture(renderer, guess);
+        }
+    }
+    out.selectFrame = loadNamed("textures.select_frame");
+    if (!out.selectFrame) {
+        const std::string guess = dir + "/select_frame.png";
+        if (FILE* f = std::fopen(guess.c_str(), "rb")) {
+            std::fclose(f);
+            out.selectFrame = loadTexture(renderer, guess);
+        }
+    }
     out.resultBg = loadNamed("textures.result_bg");
     if (!out.resultBg) out.resultBg = out.menuBg;
     out.glow = loadNamed("textures.note_glow");
@@ -351,6 +371,8 @@ void unload(Skin& s) {
     drop(s.panel);
     drop(s.judgeLine);
     drop(s.menuBg);
+    drop(s.selectSong);
+    drop(s.selectFrame);
     drop(s.resultBg);
     for (int i = 0; i < 8; i++) {
         drop(s.lane[i]);

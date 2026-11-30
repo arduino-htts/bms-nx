@@ -148,6 +148,10 @@ struct App {
     skin::Skin skin;
     std::string skinDir;
     bga::Player bgaPlayer;
+    bga::Player menuBga;            // fallback clip behind the song list
+    SDL_Texture* jacket = nullptr;  // stagefile of the highlighted song
+    std::string jacketPath;
+    double listScroll = 0.0;        // animated scroll position, in rows
 
     // Loading a song is spread over frames so the progress bar can move.
     struct Loader {
@@ -362,50 +366,126 @@ void renderKeys(App& app) {
     drawFooter(app, "A: KEY  Y: PAD  RB: STICK  LB: LAYOUT  B: ORDER  X: CLEAR  START: SAVE");
 }
 
-void renderList(App& app) {
-    SDL_SetRenderDrawColor(app.renderer, 8, 10, 18, 255);
-    SDL_RenderClear(app.renderer);
-    drawMenuBackground(app, app.skin.menuBg, 150);
-    drawHeader(app, "BMS-NX  SONG LIST");
+// Vertical gradient: opaque at one end, transparent at the other.
+void fadeBand(SDL_Renderer* renderer, int x, int y, int w, int h, Uint8 alpha, bool fromTop) {
+    constexpr int kSteps = 24;
+    for (int i = 0; i < kSteps; i++) {
+        const double t = static_cast<double>(i) / static_cast<double>(kSteps - 1);
+        const Uint8 a = static_cast<Uint8>(alpha * (fromTop ? (1.0 - t) : t));
+        const int sy = y + h * i / kSteps;
+        const int sh = h / kSteps + 1;
+        drawRect(renderer, x, sy, w, sh, 0, 0, 0, a);
+    }
+}
 
-    const int visible = (kHeight - 72 - 48) / kRowHeight;
-    if (app.songCursor < app.scroll) app.scroll = app.songCursor;
-    if (app.songCursor >= app.scroll + visible) app.scroll = app.songCursor - visible + 1;
+// Horizontal gradient, used to melt the song banner into the screen edge.
+void fadeBandH(SDL_Renderer* renderer, int x, int y, int w, int h, Uint8 alpha, bool fromLeft) {
+    constexpr int kSteps = 32;
+    for (int i = 0; i < kSteps; i++) {
+        const double t = static_cast<double>(i) / static_cast<double>(kSteps - 1);
+        const Uint8 a = static_cast<Uint8>(alpha * (fromLeft ? (1.0 - t) : t));
+        const int sx = x + w * i / kSteps;
+        const int sw = w / kSteps + 1;
+        drawRect(renderer, sx, y, sw, h, 0, 0, 0, a);
+    }
+}
+
+// Loads the jacket of whichever song is highlighted. Parsing one chart is cheap
+// and only happens when the selection actually moves.
+void updateListArtwork(App& app) {
+    const bms::Song* song = currentSong(app);
+    std::string wanted;
+    if (song && !song->charts.empty()) {
+        std::string err;
+        bms::Chart probe;
+        if (bms::parseFile(song->charts.front().path, probe, err) && !probe.stageFile.empty()) {
+            wanted = bms::resolveKeysound(probe, probe.stageFile);
+        }
+    }
+    if (wanted == app.jacketPath) return;
+
+    if (app.jacket) {
+        SDL_DestroyTexture(app.jacket);
+        app.jacket = nullptr;
+    }
+    app.jacketPath = wanted;
+    if (!wanted.empty()) app.jacket = skin::loadImage(app.renderer, wanted);
+}
+
+void renderList(App& app) {
+    SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
+    SDL_RenderClear(app.renderer);
+
+    // 1. fallback clip, looping, full screen.
+    bga::drawCover(app.menuBga, 0, 0, kWidth, kHeight);
+
+    // 2. stagefile of the highlighted song, faded at the top and bottom edges.
+    if (app.jacket) {
+        skin::draw(app.renderer, app.jacket, skin::Rect{0, 0, kWidth, kHeight}, 255, 255, 255, 220);
+        fadeBand(app.renderer, 0, 0, kWidth, 180, 235, true);
+        fadeBand(app.renderer, 0, kHeight - 180, kWidth, 180, 235, false);
+    }
+
+    // 3. list panel artwork.
+    if (app.skin.loaded && app.skin.selectSong)
+        skin::draw(app.renderer, app.skin.selectSong, skin::Rect{0, 0, kWidth, kHeight});
+
+    // 4. song names, scrolling toward the centred row one line at a time.
+    constexpr int kListX = 772;
+    constexpr int kRowH = 52;
+    constexpr int kCenterY = 300;  // the highlighted row sits on the banner
+    const double target = static_cast<double>(app.songCursor);
+    app.listScroll += (target - app.listScroll) * 0.18;
+
+    const int count = static_cast<int>(app.songs.size());
+    const int first = static_cast<int>(app.listScroll) - 6;
+    for (int i = first; i <= static_cast<int>(app.listScroll) + 6; i++) {
+        if (i < 0 || i >= count) continue;
+        const int y = kCenterY + static_cast<int>((i - app.listScroll) * kRowH);
+        if (y < -kRowH || y > kHeight) continue;
+        const bms::Song& song = app.songs[static_cast<size_t>(i)];
+        if (i == app.songCursor) continue;  // the selected row is the banner block
+        font::drawText(app.renderer, kListX, y, 1, fitText(song.title, 1, 470), 225, 230, 240);
+    }
+
+    // 5. banner for the selected song: its jacket, right aligned, fading left.
+    if (app.jacket) {
+        const int bannerH = 96;
+        const int bannerW = 500;
+        const int bx = kWidth - bannerW;
+        const int by = kCenterY - bannerH / 2 + 12;
+        SDL_SetTextureBlendMode(app.jacket, SDL_BLENDMODE_BLEND);
+        skin::draw(app.renderer, app.jacket, skin::Rect{bx, by, bannerW, bannerH}, 255, 255, 255,
+                   120);
+        fadeBandH(app.renderer, bx, by, 180, bannerH, 200, true);
+    }
+
+    const bms::Song* song = currentSong(app);
+    if (song) {
+        font::drawText(app.renderer, kListX, kCenterY - 18, 1, fitText(song->title, 1, 470), 255,
+                       255, 255);
+        if (!song->artist.empty())
+            font::drawText(app.renderer, kListX, kCenterY + 14, 1, fitText(song->artist, 1, 470),
+                           200, 210, 230);
+    }
+
+    // 6. frame artwork on top; it already carries the button hints.
+    if (app.skin.loaded && app.skin.selectFrame)
+        skin::draw(app.renderer, app.skin.selectFrame, skin::Rect{0, 0, kWidth, kHeight});
+
+    if (!app.skin.loaded || !app.skin.selectFrame) {
+        char counter[64];
+        std::snprintf(counter, sizeof counter, "%d SONGS", count);
+        font::drawTextAligned(app.renderer, kWidth - 24, 24, 1, font::Align::Right, counter, 150, 200,
+                              230);
+        drawFooter(app, "UP/DOWN: MOVE   " + padName(g_menu.confirm) + ": OPEN   PLUS: QUIT");
+    }
 
     if (app.songs.empty()) {
-        font::drawText(app.renderer, 40, 130, 2, "NO SONGS FOUND", 255, 120, 120);
-        font::drawText(app.renderer, 40, 190, 1, std::string("PUT BMS FILES IN: ") + kChartsRoot, 170,
+        font::drawText(app.renderer, 40, 300, 2, "NO SONGS FOUND", 255, 120, 120);
+        font::drawText(app.renderer, 40, 350, 1, std::string("PUT BMS FILES IN: ") + kChartsRoot, 170,
                        180, 210);
     }
-
-    for (int i = 0; i < visible; i++) {
-        const int index = app.scroll + i;
-        if (index >= static_cast<int>(app.songs.size())) break;
-        const bms::Song& song = app.songs[static_cast<size_t>(index)];
-        const int y = 90 + i * kRowHeight;
-        if (index == app.songCursor)
-            drawRect(app.renderer, 8, y - 4, kWidth - 16, kRowHeight - 4, 40, 70, 120, 220);
-
-        char number[16];
-        std::snprintf(number, sizeof number, "%03d", index + 1);
-        font::drawText(app.renderer, 16, y + 8, 1, number, 120, 140, 180);
-        font::drawText(app.renderer, 96, y + 2, 2, fitText(song.title, 2, kWidth - 320), 235, 240,
-                       255);
-        if (!song.artist.empty())
-            font::drawText(app.renderer, 96, y + 38, 1, fitText(song.artist, 1, 600), 150, 170, 200);
-
-        std::snprintf(number, sizeof number, "%d CHART%s", static_cast<int>(song.charts.size()),
-                      song.charts.size() == 1 ? "" : "S");
-        font::drawTextAligned(app.renderer, kWidth - 24, y + 20, 1, font::Align::Right, number, 130,
-                              160, 200);
-    }
-
-    char counter[64];
-    std::snprintf(counter, sizeof counter, "%d SONGS", static_cast<int>(app.songs.size()));
-    font::drawTextAligned(app.renderer, kWidth - 24, 36, 1, font::Align::Right, counter, 150, 200, 230);
-
-    drawFooter(app, "UP/DOWN: MOVE   " + padName(g_menu.confirm) + ": OPEN   " + padName(g_menu.assist) +
-                       ": ASSIST   " + padName(g_menu.keyConfig) + ": KEY CONFIG   PLUS: QUIT");
 }
 
 void renderInfo(App& app) {
@@ -1496,6 +1576,8 @@ bool init(App& app, const std::string& root) {
         return false;
     }
     font::init(app.renderer);
+    bga::init(app.menuBga, app.renderer);
+    bga::ensureBackground(app.menuBga, 0.0);
     bga::init(app.bgaPlayer, app.renderer);
 
     // Pair actions with the printed labels the player actually reads.
@@ -1524,7 +1606,7 @@ bool init(App& app, const std::string& root) {
         // on the first run: otherwise a fixed asset (say a transparent explosion
         // sheet) never reaches an SD card that already has the old copy.
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-        const char* kSkinVersion = "5";
+        const char* kSkinVersion = "6";
         bool needsCopy = false;
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);
@@ -1710,8 +1792,12 @@ int main(int argc, char** argv) {
             }
         }
 
+        // The menu clip keeps playing so the list background is never static.
+        bga::tickVideo(app.menuBga, static_cast<double>(SDL_GetTicks()));
+
         switch (app.screen) {
             case Screen::List:
+                updateListArtwork(app);
                 renderList(app);
                 break;
             case Screen::Info:
