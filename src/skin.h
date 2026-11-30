@@ -79,6 +79,7 @@ struct Skin {
     SDL_Texture* judgeLine = nullptr;  // drawn along the judgement position
     // Menu artwork: one shared background, plus a dedicated result background.
     SDL_Texture* menuBg = nullptr;
+    SDL_Texture* defBg = nullptr;  // static backdrop for the menus
     SDL_Texture* selectSong = nullptr;   // right hand list panel
     SDL_Texture* selectFrame = nullptr;  // full screen frame drawn on top
     SDL_Texture* decide = nullptr;       // "decide" prompt on the detail screen

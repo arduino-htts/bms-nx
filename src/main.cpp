@@ -429,8 +429,11 @@ void renderList(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
     SDL_RenderClear(app.renderer);
 
-    // 1. fallback clip, looping, full screen.
-    bga::drawCover(app.menuBga, 0, 0, kWidth, kHeight);
+    // 1. static skin backdrop.
+    if (app.skin.loaded && app.skin.defBg)
+        skin::draw(app.renderer, app.skin.defBg, skin::Rect{0, 0, kWidth, kHeight});
+    else
+        bga::drawCover(app.menuBga, 0, 0, kWidth, kHeight);
 
     // 2. stagefile of the highlighted song, faded at the top and bottom edges.
     if (app.jacket) {
@@ -563,8 +566,11 @@ void renderInfo(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
     SDL_RenderClear(app.renderer);
 
-    // Same backdrop as the song list: the menu clip, then the song's jacket.
-    bga::drawCover(app.menuBga, 0, 0, kWidth, kHeight);
+    // Same backdrop as the song list: the static art, then the song's jacket.
+    if (app.skin.loaded && app.skin.defBg)
+        skin::draw(app.renderer, app.skin.defBg, skin::Rect{0, 0, kWidth, kHeight});
+    else
+        bga::drawCover(app.menuBga, 0, 0, kWidth, kHeight);
     if (app.jacket) skin::draw(app.renderer, app.jacket, skin::Rect{0, 0, kWidth, kHeight}, 255, 255,
                                255, 210);
 
@@ -1737,7 +1743,7 @@ bool init(App& app, const std::string& root) {
         // on the first run: otherwise a fixed asset (say a transparent explosion
         // sheet) never reaches an SD card that already has the old copy.
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-        const char* kSkinVersion = "7";
+        const char* kSkinVersion = "8";
         bool needsCopy = false;
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);

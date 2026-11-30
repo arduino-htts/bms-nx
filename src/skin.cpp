@@ -244,6 +244,14 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     // The glow is really the EZ2 assist line, so it keeps its own key.
     out.cover = loadNamed("textures.lane_cover");
     out.menuBg = loadNamed("textures.menu_bg");
+    out.defBg = loadNamed("textures.def_bg");
+    if (!out.defBg) {
+        const std::string guess = dir + "/def_bg.png";
+        if (FILE* f = std::fopen(guess.c_str(), "rb")) {
+            std::fclose(f);
+            out.defBg = loadTexture(renderer, guess);
+        }
+    }
     out.selectSong = loadNamed("textures.select_song");
     if (!out.selectSong) {
         const std::string guess = dir + "/select_song.png";
@@ -382,6 +390,7 @@ void unload(Skin& s) {
     drop(s.panel);
     drop(s.judgeLine);
     drop(s.menuBg);
+    drop(s.defBg);
     drop(s.selectSong);
     drop(s.selectFrame);
     drop(s.decide);
