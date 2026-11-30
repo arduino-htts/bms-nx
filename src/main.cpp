@@ -58,20 +58,35 @@ const char* kChartsRoot = "BMS";
 
 enum class Screen { List, Info, Play, Keys };
 
-// Which physical button drives each menu action. Kept in one place so the on
-// screen hints can print the real name instead of a hardcoded letter.
-constexpr Uint8 kBtnConfirm = SDL_CONTROLLER_BUTTON_B;   // open / play
-constexpr Uint8 kBtnBack = SDL_CONTROLLER_BUTTON_A;      // back
-constexpr Uint8 kBtnAssist = SDL_CONTROLLER_BUTTON_X;    // assist line / autoplay
-constexpr Uint8 kBtnKeyConfig = SDL_CONTROLLER_BUTTON_Y; // key config
+// SDL reports controller *events* by position but names them by the printed
+// label, so a hardcoded index never matches the name shown to the player. The
+// menu therefore looks its buttons up by name once the pad is open, which keeps
+// the hint text and the actual behaviour identical by construction.
+struct MenuButtons {
+    Uint8 confirm = SDL_CONTROLLER_BUTTON_A;   // open a chart / start playing
+    Uint8 back = SDL_CONTROLLER_BUTTON_B;      // go back
+    Uint8 assist = SDL_CONTROLLER_BUTTON_X;    // assist line / autoplay
+    Uint8 keyConfig = SDL_CONTROLLER_BUTTON_Y; // key config
+};
 
-// Uppercased SDL name for a button, for the footer hints.
+MenuButtons g_menu;
+
 std::string padName(Uint8 button) {
-    const char* name = SDL_GameControllerGetStringForButton(
-        static_cast<SDL_GameControllerButton>(button));
+    const char* name =
+        SDL_GameControllerGetStringForButton(static_cast<SDL_GameControllerButton>(button));
     std::string out = (name && *name) ? std::string(name) : std::string("?");
     for (char& c : out) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     return out;
+}
+
+// Index of the button SDL calls `wanted` (lowercase SDL name), or fallback.
+Uint8 buttonByName(const char* wanted, Uint8 fallback) {
+    for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX; i++) {
+        const char* name =
+            SDL_GameControllerGetStringForButton(static_cast<SDL_GameControllerButton>(i));
+        if (name && std::strcmp(name, wanted) == 0) return static_cast<Uint8>(i);
+    }
+    return fallback;
 }
 
 struct PlaySession {
@@ -196,8 +211,8 @@ void renderList(App& app) {
     font::drawText(app.renderer, 40, kHeight - 76, 1,
                    std::string("ASSIST LINE (EZ2): ") + (app.assistLine ? "ON" : "OFF"), 120,
                    150, 190);
-    drawFooter(app, "UP/DOWN: MOVE  " + padName(kBtnConfirm) + ": OPEN  " + padName(kBtnAssist) +
-                       ": ASSIST  " + padName(kBtnKeyConfig) + ": KEY CONFIG  PLUS: QUIT");
+    drawFooter(app, "UP/DOWN: MOVE  " + padName(g_menu.confirm) + ": OPEN  " + padName(g_menu.assist) +
+                       ": ASSIST  " + padName(g_menu.keyConfig) + ": KEY CONFIG  PLUS: QUIT");
 }
 
 void renderInfo(App& app) {
@@ -236,13 +251,13 @@ void renderInfo(App& app) {
         y += 16;
         const char* posName = (app.fieldPos == 0) ? "LEFT" : (app.fieldPos == 2) ? "RIGHT" : "CENTER";
         std::snprintf(buf, sizeof buf, "%s: AUTOPLAY %s    LEFT/RIGHT: FIELD %s",
-                      padName(kBtnAssist).c_str(), app.preAutoplay ? "ON" : "OFF", posName);
+                      padName(g_menu.assist).c_str(), app.preAutoplay ? "ON" : "OFF", posName);
         font::drawText(app.renderer, 40, y, 1, buf, 150, 180, 210);
-        font::drawText(app.renderer, 40, y + 26, 1, padName(kBtnConfirm) + ": PLAY", 150, 180, 210);
+        font::drawText(app.renderer, 40, y + 26, 1, padName(g_menu.confirm) + ": PLAY", 150, 180, 210);
     }
 
-    drawFooter(app, padName(kBtnConfirm) + ": PLAY   " + padName(kBtnAssist) +
-                       ": AUTOPLAY   LEFT/RIGHT: FIELD POS   " + padName(kBtnBack) + ": BACK");
+    drawFooter(app, padName(g_menu.confirm) + ": PLAY   " + padName(g_menu.assist) +
+                       ": AUTOPLAY   LEFT/RIGHT: FIELD POS   " + padName(g_menu.back) + ": BACK");
 }
 
 // ------------------------------------------------------------------- key config
@@ -970,11 +985,11 @@ void handlePadButton(App& app, Uint8 button) {
         return;
     }
     if (app.screen == Screen::Info) {
-        if (button == kBtnConfirm) startPlay(app);
-        else if (button == kBtnAssist) app.preAutoplay = !app.preAutoplay;
+        if (button == g_menu.confirm) startPlay(app);
+        else if (button == g_menu.assist) app.preAutoplay = !app.preAutoplay;
         else if (button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) app.fieldPos = (app.fieldPos + 2) % 3;
         else if (button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) app.fieldPos = (app.fieldPos + 1) % 3;
-        else if (button == kBtnBack) app.screen = Screen::List;
+        else if (button == g_menu.back) app.screen = Screen::List;
         return;
     }
     if (button == SDL_CONTROLLER_BUTTON_DPAD_UP) {
@@ -984,11 +999,11 @@ void handlePadButton(App& app, Uint8 button) {
     } else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
         if (!app.entries.empty())
             app.cursor = (app.cursor + 1) % static_cast<int>(app.entries.size());
-    } else if (button == kBtnAssist) {
+    } else if (button == g_menu.assist) {
         app.assistLine = !app.assistLine;
-    } else if (button == kBtnKeyConfig) {
+    } else if (button == g_menu.keyConfig) {
         app.screen = Screen::Keys;
-    } else if (button == kBtnConfirm || button == SDL_CONTROLLER_BUTTON_A) {
+    } else if (button == g_menu.confirm || button == SDL_CONTROLLER_BUTTON_A) {
         openChart(app);
     }
 }
@@ -1017,6 +1032,15 @@ bool init(App& app, const std::string& root) {
     }
     font::init(app.renderer);
     bga::init(app.bgaPlayer, app.renderer);
+
+    // Pair actions with the printed labels the player actually reads.
+    g_menu.confirm = buttonByName("b", SDL_CONTROLLER_BUTTON_A);
+    g_menu.back = buttonByName("a", SDL_CONTROLLER_BUTTON_B);
+    g_menu.assist = buttonByName("x", SDL_CONTROLLER_BUTTON_X);
+    g_menu.keyConfig = buttonByName("y", SDL_CONTROLLER_BUTTON_Y);
+    std::printf("pad: open=%s back=%s assist=%s keys=%s\n", padName(g_menu.confirm).c_str(),
+                padName(g_menu.back).c_str(), padName(g_menu.assist).c_str(),
+                padName(g_menu.keyConfig).c_str());
 
     for (int i = 0; i < SDL_NumJoysticks(); i++) {
         if (SDL_IsGameController(i)) {

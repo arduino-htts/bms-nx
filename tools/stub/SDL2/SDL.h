@@ -183,6 +183,7 @@ typedef int SDL_ScancodeInt;
 const char* SDL_GetScancodeName(SDL_Scancode scancode);
 const char* SDL_GameControllerGetStringForButton(SDL_GameControllerButton button);
 
+enum { SDL_CONTROLLER_BUTTON_MAX = 21 };
 int SDL_QueryTexture(SDL_Texture* t, Uint32* format, int* access, int* w, int* h);
 typedef struct SDL_ControllerAxisEvent {
     Uint32 type;
