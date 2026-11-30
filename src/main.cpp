@@ -638,7 +638,7 @@ void updateMenuBgm(App& app, bool wanted) {
         app.bgmEndMs = 0.0;
         return;
     }
-    if (app.bgmEndMs <= now) {
+    if (app.bgmEndMs - 30.0 <= now) {
         audio::trigger(&app.menuBgm, 1.0f, true);
         app.bgmEndMs = now + len;
     }
@@ -2294,7 +2294,7 @@ bool init(App& app, const std::string& root) {
         // on the first run: otherwise a fixed asset (say a transparent explosion
         // sheet) never reaches an SD card that already has the old copy.
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-        const char* kSkinVersion = "15";
+        const char* kSkinVersion = "16";
         bool needsCopy = false;
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);
