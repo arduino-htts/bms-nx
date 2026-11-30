@@ -191,3 +191,5 @@ typedef struct SDL_ControllerAxisEvent {
     Uint8 axis;
     Sint16 value;
 } SDL_ControllerAxisEvent;
+
+Uint32 SDL_GetTicks(void);

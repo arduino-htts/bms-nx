@@ -45,6 +45,11 @@ struct Player {
 void init(Player& player, SDL_Renderer* renderer);
 void load(Player& player, const bms::Chart& chart);
 void update(Player& player, double nowMs);
+// Guarantees something to show while a chart is still loading: the jacket when
+// present, otherwise the bundled clip on a loop.
+void ensureBackground(Player& player, double nowMs);
+// Advances only the video clock (no BGA events), for use while loading.
+void tickVideo(Player& player, double nowMs);
 // Draws the current image (or the jacket) fitted inside `area`, centred.
 void draw(Player& player, int x, int y, int w, int h);
 void shutdown(Player& player);

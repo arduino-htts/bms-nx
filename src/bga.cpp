@@ -283,6 +283,19 @@ void update(Player& player, double nowMs) {
     pumpVideo(player, nowMs);
 }
 
+void ensureBackground(Player& player, double nowMs) {
+    if (player.stage) {
+        player.current = player.stage;
+        player.videoActive = false;
+        return;
+    }
+    if (!player.videoActive) {
+        if (startVideo(player, "romfs:/bga/fallback.mpg", nowMs)) player.videoLoop = true;
+    }
+}
+
+void tickVideo(Player& player, double nowMs) { pumpVideo(player, nowMs); }
+
 void draw(Player& player, int x, int y, int w, int h) {
     SDL_Texture* tex = player.videoActive ? player.videoTexture : player.current;
     if (!tex) tex = player.stage;

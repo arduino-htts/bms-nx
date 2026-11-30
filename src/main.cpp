@@ -56,7 +56,7 @@ const char* kChartsRoot = "sdmc:/switch/bms-nx/BMS";
 const char* kChartsRoot = "BMS";
 #endif
 
-enum class Screen { List, Info, Play, Keys };
+enum class Screen { List, Info, Play, Keys, Loading };
 
 // SDL reports controller *events* by position but names them by the printed
 // label, so a hardcoded index never matches the name shown to the player. The
@@ -125,6 +125,17 @@ struct App {
     skin::Skin skin;
     std::string skinDir;
     bga::Player bgaPlayer;
+
+    // Loading a song is spread over frames so the progress bar can move.
+    struct Loader {
+        bms::Chart chart;
+        std::vector<wav::Sample> sounds;
+        std::vector<size_t> queue;
+        size_t cursor = 0;
+        size_t failed = 0;
+        double startedMs = 0.0;
+        std::string error;
+    } loader;
     bool preAutoplay = false;  // chosen before a run starts
     bool assistLine = false;   // EZ2 assist line (the note_glow texture)
     int fieldPos = 1;          // 0 left, 1 center, 2 right (ignored by a skin)
@@ -361,32 +372,57 @@ void stopPlay(App& app) {
     app.screen = Screen::Info;
 }
 
-bool startPlay(App& app) {
-    PlaySession s;
-    s.chart = app.chart;
-    const size_t wavCount = app.chart.wavPaths.size();
-    s.sounds.resize(wavCount);
+std::string fitText(const std::string& text, int scale, int maxWidth);
 
-    int loaded = 0;
-    int missing = 0;
-    for (size_t id = 1; id < wavCount; id++) {
-        const std::string& declared = app.chart.wavPaths[id];
-        if (declared.empty()) continue;
-        const std::string path = bms::resolveKeysound(app.chart, declared);
-        if (path.empty()) {
-            missing++;
-            continue;
+// Prepares the loading screen: the jacket (or the bundled clip) goes up first,
+// then stepLoad() decodes a few keysounds per frame.
+void beginLoad(App& app) {
+    App::Loader& l = app.loader;
+    l.chart = app.chart;
+    l.sounds.assign(l.chart.wavPaths.size(), wav::Sample{});
+    l.queue.clear();
+    for (size_t id = 1; id < l.chart.wavPaths.size(); id++)
+        if (!l.chart.wavPaths[id].empty()) l.queue.push_back(id);
+    l.cursor = 0;
+    l.failed = 0;
+    l.error.clear();
+    l.startedMs = static_cast<double>(SDL_GetTicks());
+
+    bga::load(app.bgaPlayer, l.chart);
+    bga::ensureBackground(app.bgaPlayer, 0.0);
+    app.screen = Screen::Loading;
+}
+
+// Decodes keysounds until the frame budget is gone, then reports progress.
+void stepLoad(App& app) {
+    App::Loader& l = app.loader;
+    const Uint32 deadline = SDL_GetTicks() + 8;  // keep the frame responsive
+    while (l.cursor < l.queue.size()) {
+        const size_t id = l.queue[l.cursor++];
+        const std::string& declared = l.chart.wavPaths[id];
+        const std::string path = bms::resolveKeysound(l.chart, declared);
+        if (!path.empty()) {
+            std::string err;
+            if (wav::load(path, l.sounds[id], err)) {
+                std::printf("play: keysound %zu loaded\n", id);
+            } else {
+                l.failed++;
+            }
+        } else {
+            l.failed++;
         }
-        std::string err;
-        if (!wav::load(path, s.sounds[id], err)) {
-            missing++;
-            std::printf("play: keysound %zu (%s) failed: %s\n", id, path.c_str(), err.c_str());
-            continue;
-        }
-        loaded++;
+        if (SDL_GetTicks() >= deadline) break;
     }
-    std::printf("play: %d keysounds loaded, %d missing\n", loaded, missing);
 
+    const double elapsedMs = static_cast<double>(SDL_GetTicks()) - l.startedMs;
+    bga::tickVideo(app.bgaPlayer, elapsedMs);
+
+    if (l.cursor < l.queue.size()) return;
+
+    // Done: hand the decoded samples to a play session.
+    PlaySession s;
+    s.chart = std::move(l.chart);
+    s.sounds = std::move(l.sounds);
     s.laneNotes.assign(bms::kLaneCount, {});
     s.laneCursor.assign(bms::kLaneCount, 0);
     s.judged.assign(s.chart.notes.size(), 0);
@@ -394,22 +430,49 @@ bool startPlay(App& app) {
         const int lane = s.chart.notes[i].lane;
         if (lane >= 0 && lane < bms::kLaneCount) s.laneNotes[static_cast<size_t>(lane)].push_back(i);
     }
-
     s.autoplay = app.preAutoplay;
+
+    std::printf("play: %d keysounds loaded, %d failed\n",
+                static_cast<int>(l.queue.size() - l.failed), static_cast<int>(l.failed));
+
     if (!audio::init()) {
         s.error = "audio device failed to open";
-        app.play = std::move(s);
-        app.screen = Screen::Play;
-        return false;
+    } else {
+        audio::stopAll();
+        s.zeroMs = audio::positionMs();
     }
-    audio::stopAll();
-    s.zeroMs = audio::positionMs();
     app.play = std::move(s);
-    // Load the BGA only after the session owns the chart: it keeps a pointer to
-    // it, so loading against the local copy left a dangling reference.
-    bga::load(app.bgaPlayer, app.play.chart);
+    bga::load(app.bgaPlayer, app.play.chart);  // restart the BGA clock for the song
     app.screen = Screen::Play;
-    return true;
+}
+
+void renderLoading(App& app) {
+    App::Loader& l = app.loader;
+    SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
+    SDL_RenderClear(app.renderer);
+
+    // Background: the chart's jacket, else the bundled clip, filling the screen.
+    bga::draw(app.bgaPlayer, 0, 0, kWidth, kHeight);
+
+    const double progress =
+        l.queue.empty() ? 1.0 : static_cast<double>(l.cursor) / static_cast<double>(l.queue.size());
+
+    // Progress bar along the very bottom.
+    constexpr int kBarH = 10;
+    const int barY = kHeight - kBarH;
+    drawRect(app.renderer, 0, barY, kWidth, kBarH, 24, 28, 40);
+    drawRect(app.renderer, 0, barY, static_cast<int>(kWidth * progress), kBarH, 120, 200, 255);
+
+    // Percentage in the bottom right corner, above the bar.
+    char percent[16];
+    std::snprintf(percent, sizeof percent, "%d%%", static_cast<int>(progress * 100.0 + 0.5));
+    font::drawTextAligned(app.renderer, kWidth - 24, kHeight - 56, 2, font::Align::Right, percent,
+                          235, 240, 255);
+
+    const std::string title = fitText(l.chart.title.empty() ? std::string("LOADING")
+                                                            : l.chart.title,
+                                      2, kWidth - 200);
+    font::drawText(app.renderer, 32, kHeight - 96, 2, title, 235, 240, 255);
 }
 
 void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound) {
@@ -890,7 +953,7 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
         return;
     }
     if (app.screen == Screen::Info) {
-        if (key == SDLK_RETURN || key == SDLK_SPACE) startPlay(app);
+        if (key == SDLK_RETURN || key == SDLK_SPACE) beginLoad(app);
         else if (key == SDLK_y) app.preAutoplay = !app.preAutoplay;
         else if (key == SDLK_LEFT) app.fieldPos = (app.fieldPos + 2) % 3;
         else if (key == SDLK_RIGHT) app.fieldPos = (app.fieldPos + 1) % 3;
@@ -983,7 +1046,7 @@ void handlePadButton(App& app, Uint8 button) {
         return;
     }
     if (app.screen == Screen::Info) {
-        if (button == g_menu.confirm) startPlay(app);
+        if (button == g_menu.confirm) beginLoad(app);
         else if (button == g_menu.assist) app.preAutoplay = !app.preAutoplay;
         else if (button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) app.fieldPos = (app.fieldPos + 2) % 3;
         else if (button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) app.fieldPos = (app.fieldPos + 1) % 3;
@@ -1192,6 +1255,10 @@ int main(int argc, char** argv) {
                 break;
             case Screen::Keys:
                 renderKeys(app);
+                break;
+            case Screen::Loading:
+                stepLoad(app);
+                if (app.screen == Screen::Loading) renderLoading(app);
                 break;
         }
         SDL_RenderPresent(app.renderer);
