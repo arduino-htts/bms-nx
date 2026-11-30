@@ -252,6 +252,17 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
             out.selectSong = loadTexture(renderer, guess);
         }
     }
+    out.decide = loadNamed("textures.decide");
+    if (!out.decide) {
+        for (const char* guess : {"/decide_diff.png", "/decide.png"}) {
+            const std::string path = dir + guess;
+            if (FILE* f = std::fopen(path.c_str(), "rb")) {
+                std::fclose(f);
+                out.decide = loadTexture(renderer, path);
+                break;
+            }
+        }
+    }
     out.selectFrame = loadNamed("textures.select_frame");
     if (!out.selectFrame) {
         const std::string guess = dir + "/select_frame.png";
@@ -373,6 +384,7 @@ void unload(Skin& s) {
     drop(s.menuBg);
     drop(s.selectSong);
     drop(s.selectFrame);
+    drop(s.decide);
     drop(s.resultBg);
     for (int i = 0; i < 8; i++) {
         drop(s.lane[i]);

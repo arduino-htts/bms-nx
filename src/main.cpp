@@ -153,6 +153,19 @@ struct App {
     std::string jacketPath;
     double listScroll = 0.0;        // animated scroll position, in rows
 
+    // Parsed once per folder so the difficulty screen can show every chart's
+    // level, name and artist without re-reading files every frame.
+    struct ChartRow {
+        std::string title;
+        std::string suffix;   // "[SP HYPER]"
+        std::string artist;
+        std::string diffName; // HYPER
+        int level = 0;
+        int difficulty = 0;   // 1 BEGINNER .. 5 INSANE, 0 when unset
+    };
+    std::vector<ChartRow> folderRows;
+    std::string folderRowsFor;
+
     // Loading a song is spread over frames so the progress bar can move.
     struct Loader {
         bms::Chart chart;
@@ -488,64 +501,182 @@ void renderList(App& app) {
     }
 }
 
-void renderInfo(App& app) {
-    SDL_SetRenderDrawColor(app.renderer, 8, 10, 18, 255);
-    SDL_RenderClear(app.renderer);
-    drawMenuBackground(app, app.skin.menuBg, 170);
+const char* difficultyName(int difficulty) {
+    switch (difficulty) {
+        case 1: return "BEGINNER";
+        case 2: return "NORMAL";
+        case 3: return "HYPER";
+        case 4: return "ANOTHER";
+        case 5: return "INSANE";
+        default: return "";
+    }
+}
 
+// Level digits are tinted by the chart's difficulty, as in the sketch.
+void difficultyColor(int difficulty, Uint8& r, Uint8& g, Uint8& b) {
+    switch (difficulty) {
+        case 1: r = 120; g = 235; b = 130; return;   // beginner green
+        case 2: r = 120; g = 190; b = 255; return;   // normal blue
+        case 3: r = 255; g = 225; b = 130; return;   // hyper yellow
+        case 4: r = 255; g = 130; b = 120; return;   // another red
+        case 5: r = 200; g = 150; b = 255; return;   // insane purple
+        default: r = 235; g = 240; b = 255; return;  // unmarked
+    }
+}
+
+// Re-parses the selected folder when it changes.
+void refreshFolderRows(App& app) {
     const bms::Song* song = currentSong(app);
-    drawHeader(app, song ? fitText(song->title, 2, kWidth - 80) : std::string("CHART INFO"));
+    if (!song) {
+        app.folderRows.clear();
+        app.folderRowsFor.clear();
+        return;
+    }
+    if (app.folderRowsFor == song->folder) return;
+    app.folderRowsFor = song->folder;
+    app.folderRows.clear();
 
-    int y = 84;
-    auto line = [&](const std::string& label, const std::string& value) {
-        font::drawText(app.renderer, 40, y + 2, 1, label, 130, 150, 190);
-        font::drawText(app.renderer, 260, y, 1, fitText(value, 1, kWidth - 300), 235, 240, 255);
-        y += 26;
+    for (const bms::Entry& entry : song->charts) {
+        App::ChartRow row;
+        row.title = entry.title;
+        row.artist = entry.artist;
+        bms::Chart chart;
+        std::string err;
+        if (bms::parseFile(entry.path, chart, err)) {
+            if (row.artist.empty()) row.artist = chart.artist;
+            row.level = chart.playLevel;
+            row.difficulty = chart.difficulty;
+        }
+        // The difficulty suffix is whatever follows the song's common title.
+        if (song->title.size() < row.title.size() &&
+            row.title.compare(0, song->title.size(), song->title) == 0) {
+            row.suffix = row.title.substr(song->title.size());
+            while (!row.suffix.empty() && (row.suffix.front() == ' ' || row.suffix.front() == '-'))
+                row.suffix.erase(row.suffix.begin());
+        }
+        row.diffName = difficultyName(row.difficulty);
+        app.folderRows.push_back(std::move(row));
+    }
+}
+
+void renderInfo(App& app) {
+    SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
+    SDL_RenderClear(app.renderer);
+
+    // Same backdrop as the song list: the menu clip, then the song's jacket.
+    bga::drawCover(app.menuBga, 0, 0, kWidth, kHeight);
+    if (app.jacket) skin::draw(app.renderer, app.jacket, skin::Rect{0, 0, kWidth, kHeight}, 255, 255,
+                               255, 210);
+
+    // ---- chart rows: three visible, the middle one selected ----------------
+    constexpr int kRowX = 800;
+    constexpr int kRowStep = 146;
+    constexpr int kCenterY = 300;
+
+    refreshFolderRows(app);
+    const int rows = static_cast<int>(app.folderRows.size());
+    for (int offset = -1; offset <= 1; offset++) {
+        const int index = app.chartCursor + offset;
+        if (index < 0 || index >= rows) continue;
+        const App::ChartRow& row = app.folderRows[static_cast<size_t>(index)];
+        const bool selected = (offset == 0);
+
+        const Uint8 r = selected ? 245 : 120;
+        const Uint8 g = selected ? 248 : 128;
+        const Uint8 b = selected ? 255 : 145;
+
+        const int y = kCenterY + offset * kRowStep;
+        font::drawText(app.renderer, kRowX, y - 22, 1, fitText(row.title, 1, 460), r, g, b);
+
+        // "[SP HYPER] - Polysha - HYPER Lv.11"
+        std::string second;
+        if (!row.suffix.empty()) second += "[" + row.suffix + "]";
+        if (!row.artist.empty()) second += (second.empty() ? "" : " - ") + row.artist;
+        if (!row.diffName.empty()) second += (second.empty() ? "" : " - ") + row.diffName;
+        char level[24];
+        if (row.level > 0) {
+            std::snprintf(level, sizeof level, " Lv.%d", row.level);
+            second += level;
+        }
+        font::drawText(app.renderer, kRowX, y + 4, 1, fitText(second, 1, 460), r, g, b);
+    }
+
+    // ---- five option boxes along the bottom left ---------------------------
+    constexpr int kBoxW = 88;
+    constexpr int kBoxH = 92;
+    constexpr int kBoxY = 606;
+    constexpr int kBoxGap = 37;
+    constexpr int kBoxX = 22;
+
+    auto box = [&](int index, const char* label, const std::string& value, Uint8 cr, Uint8 cg,
+                   Uint8 cb) {
+        const int x = kBoxX + index * (kBoxW + kBoxGap);
+        drawRect(app.renderer, x, kBoxY, kBoxW, kBoxH, 34, 34, 38, 235);
+        drawRect(app.renderer, x + 2, kBoxY + 2, kBoxW - 4, kBoxH - 4, 18, 18, 22, 235);
+        font::drawText(app.renderer, x + 10, kBoxY + 10, 1, label, 190, 195, 205);
+        font::drawTextAligned(app.renderer, x + kBoxW / 2, kBoxY + 52, 1, font::Align::Center, value,
+                              cr, cg, cb);
     };
 
-    // ---- chart list ---------------------------------------------------------
-    if (song) {
-        font::drawText(app.renderer, 40, y, 1, "CHARTS", 120, 160, 200);
-        y += 24;
-        for (size_t i = 0; i < song->charts.size(); i++) {
-            const bms::Entry& chart = song->charts[i];
-            const int rowY = y + static_cast<int>(i) * 26;
-            if (static_cast<int>(i) == app.chartCursor)
-                drawRect(app.renderer, 30, rowY - 3, 700, 24, 40, 70, 120, 200);
-            font::drawText(app.renderer, 40, rowY, 1, fitText(chart.title, 1, 640), 225, 232, 245);
+    // Speed shows just the number.
+    char speedText[16];
+    const double speed = speedFactor(app);
+    std::snprintf(speedText, sizeof speedText, "%.1f", speed);
+    box(0, "SPEED", speedText, 235, 240, 255);
+    box(1, "GUIDE", app.assistLine ? "ON" : "OFF", 235, 240, 255);
+
+    const char* effectShort = "OFF";
+    switch (app.randomMode) {
+        case 1: effectShort = "MIR"; break;
+        case 2: effectShort = "RAN"; break;
+        case 3: effectShort = "SRAN"; break;
+        default: effectShort = "OFF"; break;
+    }
+    box(2, "EFFECT", effectShort, 235, 240, 255);
+
+    const char* gaugeShort = "NM";
+    if (app.gaugeMode == 1) gaugeShort = "EZ";
+    else if (app.gaugeMode == 2) gaugeShort = "HD";
+    box(3, "GAUGE", gaugeShort, 235, 240, 255);
+
+    // Level, tinted by the chart's difficulty.
+    int level = 0;
+    int difficulty = 0;
+    if (app.chartCursor >= 0 && app.chartCursor < static_cast<int>(app.folderRows.size())) {
+        const App::ChartRow& row = app.folderRows[static_cast<size_t>(app.chartCursor)];
+        level = row.level;
+        difficulty = row.difficulty;
+    }
+    Uint8 lr = 235, lg = 240, lb = 255;
+    difficultyColor(difficulty, lr, lg, lb);
+    char levelText[16];
+    std::snprintf(levelText, sizeof levelText, "%d", level);
+    box(4, "LEVEL", levelText, lr, lg, lb);
+
+    // ---- decide prompt -----------------------------------------------------
+    if (app.skin.loaded && app.skin.decide) {
+        int tw = 0, th = 0;
+        SDL_QueryTexture(app.skin.decide, nullptr, nullptr, &tw, &th);
+        if (tw > 0 && th > 0) {
+            const int w = tw / 2;
+            const int h = th / 2;
+            skin::draw(app.renderer, app.skin.decide,
+                       skin::Rect{kWidth - w - 24, kHeight - h - 24, w, h});
         }
-        y += static_cast<int>(song->charts.size()) * 26 + 16;
     }
 
-    // ---- options ------------------------------------------------------------
-    font::drawText(app.renderer, 40, y, 1, "OPTIONS", 120, 160, 200);
-    y += 24;
-    line("ASSIST", app.assistLine ? "ON" : "OFF");
-    line("SPEED", std::to_string(static_cast<int>(speedFactor(app) * 10) / 10) + "." +
-                      std::to_string(static_cast<int>(speedFactor(app) * 10) % 10) + "x");
-    line("RANDOM", randomName(app.randomMode));
-    line("GAUGE", gaugeName(app.gaugeMode));
+    const bms::Song* song = currentSong(app);
+    if (song && !song->title.empty())
+        font::drawText(app.renderer, kRowX, kCenterY - 22 - kRowStep - 34, 1,
+                       fitText(song->title, 1, 460), 200, 210, 235);
 
-    // ---- details of the highlighted chart -----------------------------------
-    const bms::Entry* entry = currentEntry(app);
-    if (entry) {
-        y += 10;
-        font::drawText(app.renderer, 40, y, 1, "DETAILS", 120, 160, 200);
-        y += 24;
-        line("FILE", entry->path);
-        if (!app.infoError.empty()) {
-            font::drawText(app.renderer, 40, y, 1, "ERROR: " + app.infoError, 255, 140, 140);
-        } else {
-            char buf[128];
-            std::snprintf(buf, sizeof buf, "%d notes   BPM %d   %s", app.chart.scoredNoteCount,
-                          static_cast<int>(app.chart.bpm + 0.5),
-                          bms::formatTime(app.chart.lengthMs).c_str());
-            font::drawText(app.renderer, 40, y, 1, buf, 200, 210, 230);
-        }
-    }
+    // The same frame artwork the song list uses, on top of this screen too.
+    if (app.skin.loaded && app.skin.selectFrame)
+        skin::draw(app.renderer, app.skin.selectFrame, skin::Rect{0, 0, kWidth, kHeight});
 
-    drawFooter(app, "UP/DOWN: CHART   LEFT/RIGHT: OPTION   " + padName(g_menu.confirm) +
-                       ": PLAY   " + padName(g_menu.back) + ": BACK");
+    if (!app.skin.loaded || !app.skin.selectFrame)
+        drawFooter(app, "UP/DOWN: CHART   LEFT/RIGHT: SPEED   " + padName(g_menu.confirm) +
+                           ": PLAY   " + padName(g_menu.back) + ": BACK");
 }
 
 void renderResult(App& app) {
@@ -1606,7 +1737,7 @@ bool init(App& app, const std::string& root) {
         // on the first run: otherwise a fixed asset (say a transparent explosion
         // sheet) never reaches an SD card that already has the old copy.
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-        const char* kSkinVersion = "6";
+        const char* kSkinVersion = "7";
         bool needsCopy = false;
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);
