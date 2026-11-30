@@ -120,6 +120,7 @@ struct PlaySession {
     double laneHitMs[bms::kLaneCount] = {0};      // beam: follows the button
     double laneBurstMs[bms::kLaneCount] = {0};    // explosion: follows a hit
     bool laneHeld[bms::kLaneCount] = {false};
+    int laneLastWav[bms::kLaneCount] = {0};  // replayed when a lane is pressed empty
     // Where each lane was drawn this frame, so effects can be painted on top.
     int laneScreenX[bms::kLaneCount] = {0};
     int laneScreenW[bms::kLaneCount] = {0};
@@ -926,7 +927,17 @@ void pressLane(App& app, int lane) {
     auto& list = p.laneNotes[static_cast<size_t>(lane)];
     size_t& cursor = p.laneCursor[static_cast<size_t>(lane)];
     while (cursor < list.size() && p.judged[list[cursor]]) cursor++;
-    if (cursor >= list.size()) return;
+
+    if (cursor >= list.size()) {
+        // Nothing left to judge in this lane: still give the player the sound of
+        // the last key the lane used, so an "empty" press is not silent.
+        const int wavId = p.laneLastWav[lane];
+        if (wavId > 0 && static_cast<size_t>(wavId) < p.sounds.size()) {
+            const wav::Sample& sample = p.sounds[static_cast<size_t>(wavId)];
+            if (sample.frames > 0) audio::trigger(&sample, 1.0f, false);
+        }
+        return;
+    }
 
     const size_t index = list[cursor];
     const double delta = p.nowMs - p.chart.notes[index].timeMs;  // + is late
@@ -940,6 +951,7 @@ void pressLane(App& app, int lane) {
         if (n.wav > 0 && static_cast<size_t>(n.wav) < p.sounds.size()) {
             const wav::Sample& sample = p.sounds[static_cast<size_t>(n.wav)];
             if (sample.frames > 0) audio::trigger(&sample, 1.0f, false);
+            p.laneLastWav[lane] = n.wav;
         }
     }
 
@@ -1735,7 +1747,7 @@ bool init(App& app, const std::string& root) {
         // on the first run: otherwise a fixed asset (say a transparent explosion
         // sheet) never reaches an SD card that already has the old copy.
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-        const char* kSkinVersion = "10";
+        const char* kSkinVersion = "11";
         bool needsCopy = false;
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);
