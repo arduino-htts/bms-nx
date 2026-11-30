@@ -1,0 +1,1 @@
+python preview_skin.py skins/default preview.png

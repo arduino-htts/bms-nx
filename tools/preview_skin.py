@@ -48,6 +48,24 @@ def open_png(path):
         return None
 
 
+def load_notes(skin_dir):
+    """White keys (1,3,5,7) and black keys (2,4,6) reuse whatever art exists."""
+    notes = [None] * 8
+    notes[0] = open_png(skin_dir / "note_scratch.png") or open_png(skin_dir / "note.png")
+    for lane in range(1, 8):
+        notes[lane] = open_png(skin_dir / f"note_{lane}.png")
+    generic = open_png(skin_dir / "note.png")
+    white = next((notes[l] for l in (1, 3, 5, 7) if notes[l]), generic)
+    black = next((notes[l] for l in (2, 4, 6) if notes[l]), generic)
+    for lane in range(1, 8):
+        if not notes[lane]:
+            notes[lane] = white if lane % 2 == 1 else black
+    for lane in range(8):
+        if not notes[lane]:
+            notes[lane] = generic
+    return notes
+
+
 def per_lane(skin_dir, base, lane):
     if lane == 0:
         img = open_png(skin_dir / f"{base}_scratch.png")
@@ -115,13 +133,14 @@ def main():
     d.rectangle([left, judge_y - 2, left + field_w, judge_y + 2], fill=(255, 90, 120, 255))
 
     glow = open_png(args.skin / "note_glow.png")
+    notes = load_notes(args.skin)
     for slot in range(8):
-        note = per_lane(args.skin, "note", slot)
+        note = notes[slot]
         if not note:
             continue
         x = lane_x(slot)
-        w = lane_width(slot) - (14 if slot else 8)
-        h = 20
+        w = lane_width(slot) - 8
+        h = note.height
         nx = x + (lane_width(slot) - w) // 2
         for i in range(args.notes):
             y = judge_y - 40 - i * 62

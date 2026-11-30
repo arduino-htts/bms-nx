@@ -485,7 +485,7 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         const int x = textured ? skinLaneX(slot) : (left + laneOffset(slot));
         const int laneW = textured ? skinLaneW(slot) : laneWidthOf(slot);
         const int w = textured ? (laneW - 8) : (laneW - 6);
-        const int noteH = textured ? 20 : 18;
+        const int noteH = textured ? sk.noteHeight : 18;
         const int nx = x + (laneW - w) / 2;
         const int y = judgeY - static_cast<int>(delta * kPixelsPerMs) - noteH / 2;
         if (y < laneY || y > judgeY + 8) continue;

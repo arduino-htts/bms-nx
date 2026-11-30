@@ -133,6 +133,7 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
 
     out.laneWidth = asInt(ini, "layout.lane_width", out.laneWidth);
     out.scratchWidth = asInt(ini, "layout.scratch_width", out.scratchWidth);
+    out.noteHeight = asInt(ini, "layout.note_height", out.noteHeight);
     out.laneGap = asInt(ini, "layout.lane_gap", out.laneGap);
     out.laneY = asInt(ini, "layout.lane_y", out.laneY);
     out.laneH = asInt(ini, "layout.lane_h", out.laneH);
@@ -172,6 +173,34 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     out.judge = loadNamed("textures.judge");
     out.combo = loadNamed("textures.combo");
 
+    // White keys (1, 3, 5, 7) and black keys (2, 4, 6) can each be drawn once
+    // and reused for the rest of their parity.
+    {
+        SDL_Texture* white = nullptr;
+        SDL_Texture* black = nullptr;
+        for (int lane = 1; lane <= 7; lane++) {
+            if (!out.note[lane]) continue;
+            if (lane % 2 == 1 && !white) white = out.note[lane];
+            if (lane % 2 == 0 && !black) black = out.note[lane];
+        }
+        for (int lane = 1; lane <= 7; lane++) {
+            if (out.note[lane]) continue;
+            out.note[lane] = (lane % 2 == 1) ? white : black;
+        }
+        std::printf("skin: notes -> white=%s black=%s\n", white ? "yes" : "no",
+                    black ? "yes" : "no");
+    }
+
+    // Use the art's own note height instead of a fixed 20 px.
+    for (int lane = 0; lane < 8; lane++) {
+        if (out.note[lane]) {
+            int w = 0, h = 0;
+            SDL_QueryTexture(out.note[lane], nullptr, nullptr, &w, &h);
+            if (h > 0) out.noteHeight = h;
+            break;
+        }
+    }
+
     out.loaded = true;
     std::printf("skin: loaded %s (playfield %d, lane %d px)\n", dir.c_str(), out.playfield,
                 out.laneWidth);
@@ -179,11 +208,18 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
 }
 
 void unload(Skin& s) {
-    auto drop = [](SDL_Texture*& t) {
-        if (t) {
+    // Lane 1..7 may share note textures by parity, so free each pointer once.
+    std::vector<SDL_Texture*> freed;
+    auto drop = [&freed](SDL_Texture*& t) {
+        if (!t) return;
+        bool seen = false;
+        for (SDL_Texture* f : freed)
+            if (f == t) seen = true;
+        if (!seen) {
             SDL_DestroyTexture(t);
-            t = nullptr;
+            freed.push_back(t);
         }
+        t = nullptr;
     };
     drop(s.panel);
     for (int i = 0; i < 8; i++) {
