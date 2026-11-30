@@ -155,6 +155,7 @@ struct App {
     bga::Player menuBga;            // fallback clip behind the song list
     SDL_Texture* jacket = nullptr;  // stagefile of the highlighted song
     std::string jacketPath;
+    int jacketSong = -1;   // which song the jacket was loaded for
     double listScroll = 0.0;        // animated scroll position, in rows
     double chartScroll = 0.0;       // same, for the difficulty list
 
@@ -391,6 +392,12 @@ void renderKeys(App& app) {
 // Loads the jacket of whichever song is highlighted; parses one chart and only
 // when the selection actually moves.
 void updateListArtwork(App& app) {
+    // Parsing a chart to find #STAGEFILE is not free, so only do it when the
+    // selection actually moves; doing it per frame was why this screen felt
+    // heavier than the detail screen.
+    if (app.jacketSong == app.songCursor) return;
+    app.jacketSong = app.songCursor;
+
     const bms::Song* song = currentSong(app);
     std::string wanted;
     if (song && !song->charts.empty()) {
@@ -664,6 +671,15 @@ void renderResult(App& app) {
     if (!app.result.artist.empty()) sub += (sub.empty() ? "" : " - ") + app.result.artist;
     if (!sub.empty())
         font::drawText(app.renderer, 30, 300, 1, fitText(sub, 1, kWidth - 80), 235, 240, 255);
+
+    // The artwork prints the judgement names; the counts are ours to fill in.
+    int judgeY = 352;
+    for (int i = 0; i < 5; i++) {
+        char count[24];
+        std::snprintf(count, sizeof count, "%d", app.result.counts[i]);
+        font::drawText(app.renderer, 300, judgeY + 4, 2, count, 240, 245, 255);
+        judgeY += 48;
+    }
 
     char score[32];
     std::snprintf(score, sizeof score, "%d", app.result.exScore);
