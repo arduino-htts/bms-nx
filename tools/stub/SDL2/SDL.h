@@ -203,3 +203,7 @@ typedef struct SDL_ControllerAxisEvent {
 Uint32 SDL_GetTicks(void);
 
 int SDL_RenderSetClipRect(SDL_Renderer* r, const SDL_Rect* rect);
+
+enum { SDL_FLIP_NONE = 0, SDL_FLIP_HORIZONTAL = 1, SDL_FLIP_VERTICAL = 2 };
+int SDL_RenderCopyEx(SDL_Renderer* r, SDL_Texture* t, const SDL_Rect* src, const SDL_Rect* dst,
+                     double angle, const void* center, int flip);

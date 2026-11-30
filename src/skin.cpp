@@ -495,6 +495,12 @@ void draw(SDL_Renderer* r, SDL_Texture* tex, Rect dst, unsigned char cr, unsigne
     SDL_RenderCopy(r, tex, nullptr, &rect);
 }
 
+void drawFlipped(SDL_Renderer* r, SDL_Texture* tex, Rect dst) {
+    if (!r || !tex || dst.w <= 0 || dst.h <= 0) return;
+    SDL_Rect out{dst.x, dst.y, dst.w, dst.h};
+    SDL_RenderCopyEx(r, tex, nullptr, &out, 0.0, nullptr, SDL_FLIP_VERTICAL);
+}
+
 void drawFrame(SDL_Renderer* r, SDL_Texture* tex, int frame, int frames, Rect dst,
                unsigned char cr, unsigned char cg, unsigned char cb, unsigned char ca) {
     if (!r || !tex || frames <= 0 || frame < 0 || frame >= frames || dst.w <= 0 || dst.h <= 0) return;

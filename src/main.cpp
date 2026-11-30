@@ -281,6 +281,9 @@ const char* effectName(int mode) {
         case 4: return "FAD1";
         case 5: return "FAD2";
         case 6: return "FADE";
+        case 7: return "FOG1";
+        case 8: return "FOG2";
+        case 9: return "FOG3";
         default: return "OFF";
     }
 }
@@ -293,6 +296,9 @@ const char* effectShortName(int mode) {
         case 4: return "FAD1";
         case 5: return "FAD2";
         case 6: return "FADE";
+        case 7: return "FOG1";
+        case 8: return "FOG2";
+        case 9: return "FOG3";
         default: return "OFF";
     }
 }
@@ -1337,13 +1343,22 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         int tw = 0, th = 0;
         SDL_QueryTexture(sk.fadeTex, nullptr, nullptr, &tw, &th);
         if (th > 0) {
-            // FAD1 the artwork's own height, FAD2 half again, FADE half the lane.
+            // 4..6 mask the judge line (FAD1 own height, FAD2 half again, FADE half
+            // the lane); 7..9 are the same sizes mirrored to the top of the lane,
+            // which reads as notes fading in.
+            const int level = (app.randomMode - 4) % 3;
             int fadeH = th;
-            if (app.randomMode == 5) fadeH = th * 3 / 2;
-            else if (app.randomMode == 6) fadeH = laneH / 2;
+            if (level == 1) fadeH = th * 3 / 2;
+            else if (level == 2) fadeH = laneH / 2;
             if (fadeH > laneH) fadeH = laneH;
-            skin::draw(app.renderer, sk.fadeTex,
-                       skin::Rect{left + railOffset, judgeY - fadeH, railWidth, fadeH});
+
+            if (app.randomMode <= 6) {
+                skin::draw(app.renderer, sk.fadeTex,
+                           skin::Rect{left + railOffset, judgeY - fadeH, railWidth, fadeH});
+            } else {
+                skin::drawFlipped(app.renderer, sk.fadeTex,
+                                  skin::Rect{left + railOffset, laneY, railWidth, fadeH});
+            }
         }
     }
 
@@ -1718,7 +1733,7 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
         else if (key == SDLK_y) app.preAutoplay = !app.preAutoplay;
         else if (key == SDLK_LEFT) app.speedIdx = (app.speedIdx + 4) % 5;
         else if (key == SDLK_RIGHT) app.speedIdx = (app.speedIdx + 1) % 5;
-        else if (key == SDLK_r) app.randomMode = (app.randomMode + 1) % 7;
+        else if (key == SDLK_r) app.randomMode = (app.randomMode + 1) % 10;
         else if (key == SDLK_g) app.gaugeMode = (app.gaugeMode + 1) % 3;
         else if (key == SDLK_a) app.assistLine = !app.assistLine;
         else if (key == SDLK_b || key == SDLK_BACKSPACE) app.screen = Screen::List;
@@ -1845,7 +1860,7 @@ void handlePadButton(App& app, Uint8 button) {
             app.assistLine = !app.assistLine;
 
         } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
-            app.randomMode = (app.randomMode + 1) % 7;
+            app.randomMode = (app.randomMode + 1) % 10;
         } else if (button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
             app.gaugeMode = (app.gaugeMode + 1) % 3;
         } else if (button == g_menu.back) {

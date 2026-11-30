@@ -133,6 +133,9 @@ void draw(SDL_Renderer* r, SDL_Texture* tex, Rect dst, unsigned char cr = 255, u
           unsigned char cb = 255, unsigned char ca = 255);
 
 // Draws one frame of a horizontal sprite sheet.
+// Same as draw() but mirrored vertically, used by the top-anchored fog masks.
+void drawFlipped(SDL_Renderer* r, SDL_Texture* tex, Rect dst);
+
 void drawFrame(SDL_Renderer* r, SDL_Texture* tex, int frame, int frames, Rect dst,
                unsigned char cr = 255, unsigned char cg = 255, unsigned char cb = 255,
                unsigned char ca = 255);
