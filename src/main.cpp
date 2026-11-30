@@ -146,7 +146,8 @@ struct App {
     int speedIdx = 2;    // 1.0 .. 3.0
     int randomMode = 0;  // 0 off, 1 mirror, 2 random
     int gaugeMode = 0;   // 0 normal, 1 easy, 2 hard
-    bool fadeOn = false; // hide notes just above the judge line
+    // Effects, cycled on the detail screen: 0 OFF, 1 MIRROR, 2 RANDOM,
+    // 3 S-RANDOM, 4 FAD1, 5 FAD2, 6 FADE.
     int lastButton = -1;
 
     Screen screen = Screen::List;
@@ -272,11 +273,26 @@ double speedFactor(const App& app) {
     return kSpeeds[idx];
 }
 
-const char* randomName(int mode) {
+const char* effectName(int mode) {
     switch (mode) {
         case 1: return "MIRROR";
         case 2: return "RANDOM";
         case 3: return "S-RANDOM";
+        case 4: return "FAD1";
+        case 5: return "FAD2";
+        case 6: return "FADE";
+        default: return "OFF";
+    }
+}
+
+const char* effectShortName(int mode) {
+    switch (mode) {
+        case 1: return "MIR";
+        case 2: return "RAN";
+        case 3: return "SRAN";
+        case 4: return "FAD1";
+        case 5: return "FAD2";
+        case 6: return "FADE";
         default: return "OFF";
     }
 }
@@ -710,10 +726,7 @@ void renderInfo(App& app) {
     Uint8 lr = 235, lg = 240, lb = 255;
     difficultyColor(difficulty, lr, lg, lb);
 
-    const char* effect = "OFF";
-    if (app.randomMode == 1) effect = "MIR";
-    else if (app.randomMode == 2) effect = "RAN";
-    else if (app.randomMode == 3) effect = "SRAN";
+    const char* effect = effectShortName(app.randomMode);
     const char* gauge = (app.gaugeMode == 1) ? "EZ" : (app.gaugeMode == 2 ? "HD" : "NM");
 
     const Slot slots[5] = {
@@ -904,7 +917,7 @@ void stepLoad(App& app) {
     // Lane randomisation happens before the per-lane index is built, otherwise
     // judgement would still look at the old lanes while the notes render in the
     // new ones (presses were missing every note).
-    if (app.randomMode != 0) {
+    if (app.randomMode >= 1 && app.randomMode <= 3) {
         // Only the keys the chart actually has may be used: a 5 key chart has
         // five key lanes, so randomising into 6/7 would place notes where
         // nothing is drawn or played.
@@ -1320,12 +1333,17 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     // FADE: a mask that hides notes as they reach the judge line. It sits above
     // the notes but below the judgement text and the hit effects, and its bottom
     // edge stops at the judge line so the line stays visible.
-    if (app.fadeOn && textured && sk.fadeTex) {
+    if (app.randomMode >= 4 && textured && sk.fadeTex) {
         int tw = 0, th = 0;
         SDL_QueryTexture(sk.fadeTex, nullptr, nullptr, &tw, &th);
         if (th > 0) {
+            // FAD1 the artwork's own height, FAD2 half again, FADE half the lane.
+            int fadeH = th;
+            if (app.randomMode == 5) fadeH = th * 3 / 2;
+            else if (app.randomMode == 6) fadeH = laneH / 2;
+            if (fadeH > laneH) fadeH = laneH;
             skin::draw(app.renderer, sk.fadeTex,
-                       skin::Rect{left + railOffset, judgeY - th, railWidth, th});
+                       skin::Rect{left + railOffset, judgeY - fadeH, railWidth, fadeH});
         }
     }
 
@@ -1700,7 +1718,7 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
         else if (key == SDLK_y) app.preAutoplay = !app.preAutoplay;
         else if (key == SDLK_LEFT) app.speedIdx = (app.speedIdx + 4) % 5;
         else if (key == SDLK_RIGHT) app.speedIdx = (app.speedIdx + 1) % 5;
-        else if (key == SDLK_r) app.randomMode = (app.randomMode + 1) % 4;
+        else if (key == SDLK_r) app.randomMode = (app.randomMode + 1) % 7;
         else if (key == SDLK_g) app.gaugeMode = (app.gaugeMode + 1) % 3;
         else if (key == SDLK_a) app.assistLine = !app.assistLine;
         else if (key == SDLK_b || key == SDLK_BACKSPACE) app.screen = Screen::List;
@@ -1825,10 +1843,9 @@ void handlePadButton(App& app, Uint8 button) {
         } else if (button == g_menu.keyConfig) {
             // Y toggles the assist line (GUIDE) here.
             app.assistLine = !app.assistLine;
-        } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
-            app.fadeOn = !app.fadeOn;
+
         } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
-            app.randomMode = (app.randomMode + 1) % 4;
+            app.randomMode = (app.randomMode + 1) % 7;
         } else if (button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
             app.gaugeMode = (app.gaugeMode + 1) % 3;
         } else if (button == g_menu.back) {
