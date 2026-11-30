@@ -152,6 +152,7 @@ struct App {
     SDL_Texture* jacket = nullptr;  // stagefile of the highlighted song
     std::string jacketPath;
     double listScroll = 0.0;        // animated scroll position, in rows
+    double chartScroll = 0.0;       // same, for the difficulty list
 
     // Parsed once per folder so the difficulty screen can show every chart's
     // level, name and artist without re-reading files every frame.
@@ -566,90 +567,80 @@ void refreshFolderRows(App& app) {
     }
 }
 
+// Difficulty list: the same layers as the song list, with the values printed
+// inside the boxes that the artwork already draws.
+// AAA..F, using the usual LR2 cut-offs on the EX percentage.
+int rankFor(double accuracy) {
+    if (accuracy >= 88.89) return 0;
+    if (accuracy >= 77.78) return 1;
+    if (accuracy >= 66.67) return 2;
+    if (accuracy >= 55.56) return 3;
+    if (accuracy >= 44.44) return 4;
+    if (accuracy >= 33.33) return 5;
+    if (accuracy >= 22.22) return 6;
+    return 7;
+}
+
 void renderInfo(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
     SDL_RenderClear(app.renderer);
 
-    // Same backdrop as the song list: the static art, then the song's jacket.
+    // 1. static backdrop
     if (app.skin.loaded && app.skin.defBg)
         skin::draw(app.renderer, app.skin.defBg, skin::Rect{0, 0, kWidth, kHeight});
     else
         bga::drawCover(app.menuBga, 0, 0, kWidth, kHeight);
-    if (app.jacket) skin::draw(app.renderer, app.jacket, skin::Rect{0, 0, kWidth, kHeight}, 255, 255,
-                               255, 210);
 
-    // ---- chart rows: three visible, the middle one selected ----------------
-    constexpr int kRowX = 800;
-    constexpr int kRowStep = 146;
+    // 2. the song's jacket
+    if (app.jacket)
+        skin::draw(app.renderer, app.jacket, skin::Rect{0, 0, kWidth, kHeight}, 255, 255, 255, 210);
+
+    // 3. panel overlay (gradient + the five option boxes)
+    if (app.skin.loaded && app.skin.decide)
+        skin::draw(app.renderer, app.skin.decide, skin::Rect{0, 0, kWidth, kHeight});
+    else if (app.skin.loaded && app.skin.selectSong)
+        skin::draw(app.renderer, app.skin.selectSong, skin::Rect{0, 0, kWidth, kHeight});
+
+    // 4. chart rows, scrolling toward the centre line
+    constexpr int kRowX = 790;
+    constexpr int kRowStep = 104;
     constexpr int kCenterY = 300;
 
     refreshFolderRows(app);
     const int rows = static_cast<int>(app.folderRows.size());
-    for (int offset = -1; offset <= 1; offset++) {
-        const int index = app.chartCursor + offset;
+    app.chartScroll += (static_cast<double>(app.chartCursor) - app.chartScroll) * 0.20;
+
+    for (int i = -4; i <= 4; i++) {
+        const int index = static_cast<int>(app.chartScroll) + i;
         if (index < 0 || index >= rows) continue;
         const App::ChartRow& row = app.folderRows[static_cast<size_t>(index)];
-        const bool selected = (offset == 0);
+        const int y = kCenterY + static_cast<int>((index - app.chartScroll) * kRowStep);
+        if (y < 60 || y > kHeight - 40) continue;
 
-        const Uint8 r = selected ? 245 : 120;
-        const Uint8 g = selected ? 248 : 128;
-        const Uint8 b = selected ? 255 : 145;
+        const bool selected = (index == app.chartCursor);
+        const Uint8 r = selected ? 245 : 110;
+        const Uint8 g = selected ? 248 : 118;
+        const Uint8 b = selected ? 255 : 135;
 
-        const int y = kCenterY + offset * kRowStep;
-        font::drawText(app.renderer, kRowX, y - 22, 1, fitText(row.title, 1, 460), r, g, b);
+        font::drawText(app.renderer, kRowX, y - 20, 1, fitText(row.title, 1, 450), r, g, b);
 
-        // "[SP HYPER] - Polysha - HYPER Lv.11"
         std::string second;
         if (!row.suffix.empty()) second += "[" + row.suffix + "]";
         if (!row.artist.empty()) second += (second.empty() ? "" : " - ") + row.artist;
         if (!row.diffName.empty()) second += (second.empty() ? "" : " - ") + row.diffName;
-        char level[24];
-        if (row.level > 0) {
-            std::snprintf(level, sizeof level, " Lv.%d", row.level);
-            second += level;
-        }
-        font::drawText(app.renderer, kRowX, y + 4, 1, fitText(second, 1, 460), r, g, b);
+        if (row.level > 0) second += " Lv." + std::to_string(row.level);
+        font::drawText(app.renderer, kRowX, y + 4, 1, fitText(second, 1, 450), r, g, b);
     }
 
-    // ---- five option boxes along the bottom left ---------------------------
-    constexpr int kBoxW = 88;
-    constexpr int kBoxH = 92;
-    constexpr int kBoxY = 606;
-    constexpr int kBoxGap = 37;
-    constexpr int kBoxX = 22;
-
-    auto box = [&](int index, const char* label, const std::string& value, Uint8 cr, Uint8 cg,
-                   Uint8 cb) {
-        const int x = kBoxX + index * (kBoxW + kBoxGap);
-        drawRect(app.renderer, x, kBoxY, kBoxW, kBoxH, 34, 34, 38, 235);
-        drawRect(app.renderer, x + 2, kBoxY + 2, kBoxW - 4, kBoxH - 4, 18, 18, 22, 235);
-        font::drawText(app.renderer, x + 10, kBoxY + 10, 1, label, 190, 195, 205);
-        font::drawTextAligned(app.renderer, x + kBoxW / 2, kBoxY + 52, 1, font::Align::Center, value,
-                              cr, cg, cb);
+    // 5. option values, placed inside the artwork's boxes
+    struct Slot {
+        int cx;
+        std::string text;
+        Uint8 r, g, b;
     };
-
-    // Speed shows just the number.
     char speedText[16];
-    const double speed = speedFactor(app);
-    std::snprintf(speedText, sizeof speedText, "%.1f", speed);
-    box(0, "SPEED", speedText, 235, 240, 255);
-    box(1, "GUIDE", app.assistLine ? "ON" : "OFF", 235, 240, 255);
+    std::snprintf(speedText, sizeof speedText, "%.1f", speedFactor(app));
 
-    const char* effectShort = "OFF";
-    switch (app.randomMode) {
-        case 1: effectShort = "MIR"; break;
-        case 2: effectShort = "RAN"; break;
-        case 3: effectShort = "SRAN"; break;
-        default: effectShort = "OFF"; break;
-    }
-    box(2, "EFFECT", effectShort, 235, 240, 255);
-
-    const char* gaugeShort = "NM";
-    if (app.gaugeMode == 1) gaugeShort = "EZ";
-    else if (app.gaugeMode == 2) gaugeShort = "HD";
-    box(3, "GAUGE", gaugeShort, 235, 240, 255);
-
-    // Level, tinted by the chart's difficulty.
     int level = 0;
     int difficulty = 0;
     if (app.chartCursor >= 0 && app.chartCursor < static_cast<int>(app.folderRows.size())) {
@@ -659,46 +650,31 @@ void renderInfo(App& app) {
     }
     Uint8 lr = 235, lg = 240, lb = 255;
     difficultyColor(difficulty, lr, lg, lb);
-    char levelText[16];
-    std::snprintf(levelText, sizeof levelText, "%d", level);
-    box(4, "LEVEL", levelText, lr, lg, lb);
 
-    // ---- decide prompt -----------------------------------------------------
-    if (app.skin.loaded && app.skin.decide) {
-        int tw = 0, th = 0;
-        SDL_QueryTexture(app.skin.decide, nullptr, nullptr, &tw, &th);
-        if (tw > 0 && th > 0) {
-            const int w = tw / 2;
-            const int h = th / 2;
-            skin::draw(app.renderer, app.skin.decide,
-                       skin::Rect{kWidth - w - 24, kHeight - h - 24, w, h});
-        }
+    const char* effect = "OFF";
+    if (app.randomMode == 1) effect = "MIR";
+    else if (app.randomMode == 2) effect = "RAN";
+    else if (app.randomMode == 3) effect = "SRAN";
+    const char* gauge = (app.gaugeMode == 1) ? "EZ" : (app.gaugeMode == 2 ? "HD" : "NM");
+
+    const Slot slots[5] = {
+        {66, speedText, 235, 240, 255},
+        {173, app.assistLine ? "ON" : "OFF", 235, 240, 255},
+        {282, effect, 235, 240, 255},
+        {389, gauge, 235, 240, 255},
+        {496, std::to_string(level), lr, lg, lb},
+    };
+    for (const Slot& slot : slots) {
+        font::drawTextAligned(app.renderer, slot.cx, 648, 1, font::Align::Center, slot.text, slot.r,
+                              slot.g, slot.b);
     }
 
-    const bms::Song* song = currentSong(app);
-    if (song && !song->title.empty())
-        font::drawText(app.renderer, kRowX, kCenterY - 22 - kRowStep - 34, 1,
-                       fitText(song->title, 1, 460), 200, 210, 235);
-
-    // The same frame artwork the song list uses, on top of this screen too.
+    // 6. frame on top
     if (app.skin.loaded && app.skin.selectFrame)
         skin::draw(app.renderer, app.skin.selectFrame, skin::Rect{0, 0, kWidth, kHeight});
-
-    if (!app.skin.loaded || !app.skin.selectFrame)
+    else
         drawFooter(app, "UP/DOWN: CHART   LEFT/RIGHT: SPEED   " + padName(g_menu.confirm) +
                            ": PLAY   " + padName(g_menu.back) + ": BACK");
-}
-
-// AAA..F, using the usual LR2 cut-offs on the EX percentage.
-int rankFor(double accuracy) {
-    if (accuracy >= 88.89) return 0;  // AAA
-    if (accuracy >= 77.78) return 1;  // AA
-    if (accuracy >= 66.67) return 2;  // A
-    if (accuracy >= 55.56) return 3;  // B
-    if (accuracy >= 44.44) return 4;  // C
-    if (accuracy >= 33.33) return 5;  // D
-    if (accuracy >= 22.22) return 6;  // E
-    return 7;                         // F
 }
 
 void renderResult(App& app) {
@@ -713,49 +689,38 @@ void renderResult(App& app) {
         skin::draw(app.renderer, sk.resultBg, skin::Rect{0, 0, kWidth, kHeight});
     }
 
-    // Song name, then [DIFFICULTY] - ARTIST.
+    // The artwork already prints the judgement names and the SCORE label, so the
+    // game only fills in the song line, the score digits and the rank.
     font::drawText(app.renderer, 30, 232, 2, fitText(app.result.title, 2, kWidth - 80), 240, 245,
                    255);
     std::string sub;
     if (!app.result.diffName.empty()) sub += "[" + app.result.diffName + "]";
     if (!app.result.artist.empty()) sub += (sub.empty() ? "" : " - ") + app.result.artist;
-    if (!sub.empty()) font::drawText(app.renderer, 30, 300, 1, fitText(sub, 1, kWidth - 80), 235,
-                                     240, 255);
+    if (!sub.empty())
+        font::drawText(app.renderer, 30, 300, 1, fitText(sub, 1, kWidth - 80), 235, 240, 255);
 
-    // Per-judgement counts, coloured like the artwork.
-    static const char* kLabels[5] = {"P-GREAT", "GREAT", "GOOD", "BAD", "POOR"};
-    static const Uint8 kColors[5][3] = {{80, 220, 255}, {255, 210, 70}, {255, 170, 60},
-                                        {255, 110, 60}, {255, 110, 190}};
-    int y = 352;
-    for (int i = 0; i < 5; i++) {
-        font::drawText(app.renderer, 30, y, 2, kLabels[i], kColors[i][0], kColors[i][1],
-                       kColors[i][2]);
-        font::drawText(app.renderer, 268, y + 6, 1, ":", 190, 200, 215);
-        char buf[24];
-        std::snprintf(buf, sizeof buf, "%d", app.result.counts[i]);
-        font::drawText(app.renderer, 300, y + 4, 2, buf, 240, 245, 255);
-        y += 48;
-    }
+    char score[32];
+    std::snprintf(score, sizeof score, "%d", app.result.exScore);
+    font::drawText(app.renderer, 300, 664, 2, score, 240, 245, 255);
 
-    // Rank glyph bottom right.
-    if (sk.loaded && sk.resultRank) {
-        const int rank = rankFor(app.result.accuracy);
-        constexpr float kRankAspect[8] = {0.1214f, 0.1019f, 0.0616f, 0.0472f,
-                                          0.0585f, 0.0572f, 0.0447f, 0.0428f};
+    const int rank = rankFor(app.result.accuracy);
+    if (sk.loaded && sk.rankGlyph[rank]) {
+        // Native aspect: each glyph is drawn at its own width.
+        int tw = 0, th = 0;
+        SDL_QueryTexture(sk.rankGlyph[rank], nullptr, nullptr, &tw, &th);
+        if (tw > 0 && th > 0) {
+            const int h = 170;
+            const int w = static_cast<int>(static_cast<double>(tw) * h / th);
+            skin::draw(app.renderer, sk.rankGlyph[rank],
+                       skin::Rect{kWidth - w - 40, 430, w, h});
+        }
+    } else if (sk.loaded && sk.resultRank) {
+        constexpr float kAspect[8] = {0.1214f, 0.1019f, 0.0616f, 0.0472f,
+                                      0.0585f, 0.0572f, 0.0447f, 0.0428f};
         const int h = 170;
-        const int w = static_cast<int>(h * kRankAspect[rank]);
+        const int w = static_cast<int>(h * kAspect[rank]);
         skin::drawRank(app.renderer, sk.resultRank, rank, skin::Rect{kWidth - w - 40, 430, w, h});
     }
-
-    // JUDGE DETAIL strip and the score.
-    font::drawText(app.renderer, 22, 622, 1, "JUDGE DETAIL", 90, 200, 255);
-    char score[64];
-    std::snprintf(score, sizeof score, "SCORE: %d", app.result.exScore * 1000 /
-                                                        (app.result.counts[0] + app.result.counts[1] +
-                                                         app.result.counts[2] +
-                                                         app.result.counts[3] +
-                                                         app.result.counts[4] + 1));
-    font::drawText(app.renderer, 30, 652, 2, score, 240, 245, 255);
 
     if (!sk.loaded || !sk.selectFrame)
         drawFooter(app, padName(g_menu.confirm) + "/" + padName(g_menu.back) + ": BACK TO LIST");
@@ -1790,7 +1755,7 @@ bool init(App& app, const std::string& root) {
         // on the first run: otherwise a fixed asset (say a transparent explosion
         // sheet) never reaches an SD card that already has the old copy.
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-        const char* kSkinVersion = "9";
+        const char* kSkinVersion = "10";
         bool needsCopy = false;
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);

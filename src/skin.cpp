@@ -283,6 +283,18 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     out.resultClear = loadNamed("textures.result_clear");
     out.resultFail = loadNamed("textures.result_fail");
     out.resultRank = loadNamed("textures.result_rank");
+
+    // rank_aaa.png .. rank_f.png win over the strip when present.
+    {
+        static const char* kNames[8] = {"aaa", "aa", "a", "b", "c", "d", "e", "f"};
+        for (int i = 0; i < 8; i++) {
+            const std::string path = dir + "/rank_" + kNames[i] + ".png";
+            if (FILE* f = std::fopen(path.c_str(), "rb")) {
+                std::fclose(f);
+                out.rankGlyph[i] = loadTexture(renderer, path);
+            }
+        }
+    }
     if (!out.resultClear) {
         const std::string guess = dir + "/result_clear.png";
         if (FILE* f = std::fopen(guess.c_str(), "rb")) {
@@ -422,6 +434,7 @@ void unload(Skin& s) {
     drop(s.resultClear);
     drop(s.resultFail);
     drop(s.resultRank);
+    for (int i = 0; i < 8; i++) drop(s.rankGlyph[i]);
     for (int i = 0; i < 8; i++) {
         drop(s.lane[i]);
         drop(s.note[i]);

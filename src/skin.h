@@ -87,6 +87,9 @@ struct Skin {
     SDL_Texture* resultClear = nullptr;  // full screen "stage clear" art
     SDL_Texture* resultFail = nullptr;   // full screen "failed" art
     SDL_Texture* resultRank = nullptr;   // AAA..F glyph strip
+    // Individual glyphs, which keep their own aspect instead of being squeezed
+    // into a fixed cell.
+    SDL_Texture* rankGlyph[8] = {nullptr};
     SDL_Texture* lane[8] = {nullptr};
     SDL_Texture* note[8] = {nullptr};
     // Covers the area the active layout does not use (e.g. the two missing key
