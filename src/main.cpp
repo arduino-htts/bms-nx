@@ -74,20 +74,19 @@ MenuButtons g_menu;
 std::string padName(Uint8 button) {
     const char* name =
         SDL_GameControllerGetStringForButton(static_cast<SDL_GameControllerButton>(button));
-    std::string out = (name && *name) ? std::string(name) : std::string("?");
+    if (!name) return "?";
+    const std::string raw(name);
+    // SDL names the Switch face buttons the opposite way round to the printed
+    // legends, so flip them back before showing anything to the player.
+    if (raw == "a") return "B";
+    if (raw == "b") return "A";
+    if (raw == "x") return "Y";
+    if (raw == "y") return "X";
+    std::string out = raw;
     for (char& c : out) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     return out;
 }
 
-// Index of the button SDL calls `wanted` (lowercase SDL name), or fallback.
-Uint8 buttonByName(const char* wanted, Uint8 fallback) {
-    for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX; i++) {
-        const char* name =
-            SDL_GameControllerGetStringForButton(static_cast<SDL_GameControllerButton>(i));
-        if (name && std::strcmp(name, wanted) == 0) return static_cast<Uint8>(i);
-    }
-    return fallback;
-}
 
 struct PlaySession {
     bms::Chart chart;
@@ -1034,10 +1033,10 @@ bool init(App& app, const std::string& root) {
     bga::init(app.bgaPlayer, app.renderer);
 
     // Pair actions with the printed labels the player actually reads.
-    g_menu.confirm = buttonByName("b", SDL_CONTROLLER_BUTTON_A);
-    g_menu.back = buttonByName("a", SDL_CONTROLLER_BUTTON_B);
-    g_menu.assist = buttonByName("x", SDL_CONTROLLER_BUTTON_X);
-    g_menu.keyConfig = buttonByName("y", SDL_CONTROLLER_BUTTON_Y);
+    g_menu.confirm = SDL_CONTROLLER_BUTTON_B;   // printed B
+    g_menu.back = SDL_CONTROLLER_BUTTON_A;      // printed A
+    g_menu.assist = SDL_CONTROLLER_BUTTON_X;    // printed X
+    g_menu.keyConfig = SDL_CONTROLLER_BUTTON_Y; // printed Y
     std::printf("pad: open=%s back=%s assist=%s keys=%s\n", padName(g_menu.confirm).c_str(),
                 padName(g_menu.back).c_str(), padName(g_menu.assist).c_str(),
                 padName(g_menu.keyConfig).c_str());
