@@ -37,6 +37,11 @@ struct Skin {
     int laneWidth = 44;     // one key column
     int scratchWidth = 72;  // the scratch column is wider
     int noteHeight = 20;    // taken from note.png so art is not stretched
+    // Scroll indicator drawn on the list and detail screens.
+    int scrollX = 1244;
+    int scrollY = 110;
+    int scrollW = 6;
+    int scrollH = 470;
 
     // Decorative panel handling. Both panel and lane art are usually opaque, so
     // one would hide the other:

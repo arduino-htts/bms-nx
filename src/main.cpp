@@ -559,6 +559,65 @@ void renderScanning(App& app) {
     font::drawText(app.renderer, 40, kHeight / 2 - 10, 1, line, 150, 190, 220);
 }
 
+// Copies the bundled skin to the SD card before anything reads it, otherwise the
+// first launch after a skin update loads the previous copy (and its sound paths,
+// which is why the menu music would be missing exactly once).
+void syncBundledSkin() {
+#ifndef __SWITCH__
+    return;  // the bundled copy only exists on the console
+#else
+    // The bundled skin is refreshed whenever its version changes, not just on the
+    // first run: otherwise a fixed asset never reaches an SD card that already
+    // holds the old copy.
+    const std::string target = "sdmc:/switch/bms-nx/skins/default/";
+    const char* version = "17";
+    bool needsCopy = false;
+    if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
+        std::fclose(probe);
+        std::ifstream versionFile(target + "version.txt");
+        std::string have;
+        std::getline(versionFile, have);
+        while (!have.empty() && (have.back() == '\r' || have.back() == ' ')) have.pop_back();
+        needsCopy = (have != version);
+    } else {
+        needsCopy = true;
+    }
+
+    if (needsCopy) {
+        mkdir("sdmc:/switch/bms-nx/skins", 0777);
+        mkdir(target.c_str(), 0777);
+        int copied = 0;
+        if (DIR* dir = opendir("romfs:/skins/default")) {
+            while (struct dirent* entry = readdir(dir)) {
+                const std::string name = entry->d_name;
+                if (name == "." || name == "..") continue;
+                const std::string from = "romfs:/skins/default/" + name;
+                struct stat info{};
+                if (stat(from.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) continue;
+                FILE* src = std::fopen(from.c_str(), "rb");
+                if (!src) continue;
+                FILE* dst = std::fopen((target + name).c_str(), "wb");
+                if (dst) {
+                    char buffer[4096];
+                    size_t n = 0;
+                    while ((n = std::fread(buffer, 1, sizeof buffer, src)) > 0)
+                        std::fwrite(buffer, 1, n, dst);
+                    std::fclose(dst);
+                    copied++;
+                }
+                std::fclose(src);
+            }
+            closedir(dir);
+        }
+        if (FILE* vf = std::fopen((target + "version.txt").c_str(), "wb")) {
+            std::fprintf(vf, "%s\n", version);
+            std::fclose(vf);
+        }
+        std::printf("skin: copied %d bundled files to the SD card (version %s)\n", copied, version);
+    }
+#endif
+}
+
 // Every directory under the skin root is a candidate skin.
 void refreshSkinNames(App& app) {
     app.skinNames.clear();
@@ -780,6 +839,22 @@ void renderTransition(App& app) {
     }
 }
 
+// Scroll indicator: a track with a thumb sized by how much of the list is visible.
+void drawScrollBar(App& app, int cursor, int total) {
+    if (!app.skin.loaded || total <= 1) return;
+    const int x = app.skin.scrollX;
+    const int y = app.skin.scrollY;
+    const int w = app.skin.scrollW;
+    const int h = app.skin.scrollH;
+    if (w <= 0 || h <= 0) return;
+
+    drawRect(app.renderer, x, y, w, h, 255, 255, 255, 34);
+    const int thumbH = std::max(24, h * std::max(1, total / 8) / std::max(1, total));
+    const double ratio = (total > 1) ? static_cast<double>(cursor) / (total - 1) : 0.0;
+    const int thumbY = y + static_cast<int>((h - thumbH) * ratio);
+    drawRect(app.renderer, x, thumbY, w, thumbH, 120, 200, 255, 210);
+}
+
 void renderList(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
     SDL_RenderClear(app.renderer);
@@ -826,6 +901,8 @@ void renderList(App& app) {
             font::drawText(app.renderer, kListX, kCenterY + 14, 1, fitText(song->artist, 1, 470),
                            200, 210, 230);
     }
+
+    drawScrollBar(app, app.songCursor, count);
 
     // 6. frame artwork on top; it already carries the button hints.
     if (app.skin.loaded && app.skin.selectFrame)
@@ -1042,6 +1119,8 @@ void renderInfo(App& app) {
             if (tw > 0 && th > 0) skin::draw(app.renderer, tex, skin::Rect{562, 586, tw, th});
         }
     }
+
+    drawScrollBar(app, app.chartCursor, static_cast<int>(app.folderRows.size()));
 
     // 7. frame on top
     if (app.skin.loaded && app.skin.selectFrame)
@@ -2290,56 +2369,6 @@ bool init(App& app, const std::string& root) {
     // assets (per-lane notes, split judgement images...) ship without a code
     // change.
     {
-        // The bundled skin is refreshed whenever its version changes, not just
-        // on the first run: otherwise a fixed asset (say a transparent explosion
-        // sheet) never reaches an SD card that already has the old copy.
-        const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-        const char* kSkinVersion = "17";
-        bool needsCopy = false;
-        if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
-            std::fclose(probe);
-            std::ifstream versionFile(target + "version.txt");
-            std::string have;
-            std::getline(versionFile, have);
-            while (!have.empty() && (have.back() == '\r' || have.back() == ' ')) have.pop_back();
-            needsCopy = (have != kSkinVersion);
-        } else {
-            needsCopy = true;
-        }
-
-        if (needsCopy) {
-            mkdir("sdmc:/switch/bms-nx/skins", 0777);
-            mkdir(target.c_str(), 0777);
-            int copied = 0;
-            if (DIR* dir = opendir("romfs:/skins/default")) {
-                while (struct dirent* entry = readdir(dir)) {
-                    const std::string name = entry->d_name;
-                    if (name == "." || name == "..") continue;
-                    const std::string from = "romfs:/skins/default/" + name;
-                    struct stat info{};
-                    if (stat(from.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) continue;
-                    FILE* src = std::fopen(from.c_str(), "rb");
-                    if (!src) continue;
-                    FILE* dst = std::fopen((target + name).c_str(), "wb");
-                    if (dst) {
-                        char buffer[4096];
-                        size_t n = 0;
-                        while ((n = std::fread(buffer, 1, sizeof buffer, src)) > 0)
-                            std::fwrite(buffer, 1, n, dst);
-                        std::fclose(dst);
-                        copied++;
-                    }
-                    std::fclose(src);
-                }
-                closedir(dir);
-            }
-            if (FILE* vf = std::fopen((target + "version.txt").c_str(), "wb")) {
-                std::fprintf(vf, "%s\n", kSkinVersion);
-                std::fclose(vf);
-            }
-            std::printf("skin: copied %d bundled files to the SD card (version %s)\n", copied,
-                        kSkinVersion);
-        }
     }
 
     app.keymapPath = "sdmc:/switch/bms-nx/keymap.txt";
@@ -2354,6 +2383,10 @@ bool init(App& app, const std::string& root) {
             keymap::save(app.keymapPath, app.keys, err);
         }
     }
+
+#ifdef __SWITCH__
+    syncBundledSkin();
+#endif
 
     // One line names the active skin; editing it by hand is a supported way to
     // switch skins until the in-game picker lands.
