@@ -82,17 +82,6 @@ std::string resolveImage(const bms::Chart& chart, const std::string& declared) {
     return path;
 }
 
-// True when the file starts with an MPEG-1 sequence header, i.e. it is a raw
-// elementary stream rather than a program stream.
-bool startsWithSequenceHeader(const std::string& path) {
-    FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) return false;
-    unsigned char head[4] = {0, 0, 0, 0};
-    const size_t got = std::fread(head, 1, 4, f);
-    std::fclose(f);
-    return got == 4 && head[0] == 0 && head[1] == 0 && head[2] == 1 && head[3] == 0xB3;
-}
-
 void stopVideo(Player& player) {
     if (player.videoTexture) {
         SDL_DestroyTexture(player.videoTexture);
@@ -112,63 +101,62 @@ void stopVideo(Player& player) {
     player.videoPts = 0.0;
 }
 
+// Opens the file with whichever decoder can handle it. The bare video decoder is
+// tried first because it copes with raw elementary streams *and* with program
+// streams (it skips pack and PES headers), which covers the BMS files seen so far;
+// the demuxer is the fallback for files whose first frames are not where the
+// decoder expects them.
 bool startVideo(Player& player, const std::string& path, double startMs) {
     stopVideo(player);
 
-    int w = 0, h = 0;
-    void* handle = nullptr;
-    int mode = 0;
-    double duration = 0.0;
-
-    if (startsWithSequenceHeader(path)) {
-        // Raw elementary stream: feed the video decoder directly.
-        plm_buffer_t* buffer = plm_buffer_create_with_filename(path.c_str());
-        if (!buffer) return false;
-        plm_video_t* video = plm_video_create_with_buffer(buffer, 1);
-        if (!video) return false;
-        w = plm_video_get_width(video);
-        h = plm_video_get_height(video);
-        handle = video;
-        mode = 2;
-    } else {
-        plm_t* plm = plm_create_with_filename(path.c_str());
-        if (!plm) return false;
-        if (!plm_has_headers(plm) || plm_get_num_video_streams(plm) == 0) {
-            plm_destroy(plm);
+    auto finish = [&](void* handle, int mode, int w, int h) -> bool {
+        SDL_Texture* tex = SDL_CreateTexture(player.renderer, SDL_PIXELFORMAT_RGBA32,
+                                             SDL_TEXTUREACCESS_STREAMING, w, h);
+        if (!tex) {
+            if (mode == 2) plm_video_destroy(static_cast<plm_video_t*>(handle));
+            else plm_destroy(static_cast<plm_t*>(handle));
             return false;
         }
-        w = static_cast<int>(plm_get_width(plm));
-        h = static_cast<int>(plm_get_height(plm));
-        duration = plm_get_duration(plm);
-        handle = plm;
-        mode = 1;
-    }
-    if (w <= 0 || h <= 0) {
-        if (mode == 2) plm_video_destroy(static_cast<plm_video_t*>(handle));
-        else plm_destroy(static_cast<plm_t*>(handle));
-        return false;
+        player.video = handle;
+        player.videoMode = mode;
+        player.videoTexture = tex;
+        player.videoWidth = w;
+        player.videoHeight = h;
+        player.videoPixels =
+            static_cast<unsigned char*>(std::malloc(static_cast<size_t>(w) * h * 4));
+        player.videoStartMs = startMs;
+        player.videoPts = 0.0;
+        player.videoPath = path;
+        player.videoActive = player.videoPixels != nullptr;
+        std::printf("bga: video %s (%dx%d, %s)\n", path.c_str(), w, h,
+                    mode == 2 ? "elementary" : "program stream");
+        return player.videoActive;
+    };
+
+    // 1. Bare video decoder.
+    if (plm_buffer_t* buffer = plm_buffer_create_with_filename(path.c_str())) {
+        if (plm_video_t* video = plm_video_create_with_buffer(buffer, 1)) {
+            const int w = plm_video_get_width(video);
+            const int h = plm_video_get_height(video);
+            if (w > 0 && h > 0) return finish(video, 2, w, h);
+            plm_video_destroy(video);
+        }
     }
 
-    SDL_Texture* tex = SDL_CreateTexture(player.renderer, SDL_PIXELFORMAT_RGBA32,
-                                         SDL_TEXTUREACCESS_STREAMING, w, h);
-    if (!tex) {
-        if (mode == 2) plm_video_destroy(static_cast<plm_video_t*>(handle));
-        else plm_destroy(static_cast<plm_t*>(handle));
+    // 2. Program stream demuxer.
+    plm_t* plm = plm_create_with_filename(path.c_str());
+    if (!plm) return false;
+    if (!plm_has_headers(plm) || plm_get_num_video_streams(plm) == 0) {
+        plm_destroy(plm);
         return false;
     }
-    player.video = handle;
-    player.videoMode = mode;
-    player.videoTexture = tex;
-    player.videoWidth = w;
-    player.videoHeight = h;
-    player.videoPixels = static_cast<unsigned char*>(std::malloc(static_cast<size_t>(w) * h * 4));
-    player.videoStartMs = startMs;
-    player.videoPts = 0.0;
-    player.videoPath = path;
-    player.videoActive = player.videoPixels != nullptr;
-    std::printf("bga: video %s (%dx%d%s%s)\n", path.c_str(), w, h, duration > 0 ? "" : "",
-                mode == 2 ? ", raw elementary stream" : ", program stream");
-    return player.videoActive;
+    const int w = static_cast<int>(plm_get_width(plm));
+    const int h = static_cast<int>(plm_get_height(plm));
+    if (w <= 0 || h <= 0) {
+        plm_destroy(plm);
+        return false;
+    }
+    return finish(plm, 1, w, h);
 }
 
 // Decodes until the newest frame reaches the chart clock, then uploads it.
@@ -273,6 +261,11 @@ void load(Player& player, const bms::Chart& chart) {
         const std::string path = resolveImage(chart, chart.stageFile);
         if (!path.empty() && !isVideoPath(path)) player.stage = loadTexture(player.renderer, path);
     }
+    // Charts with no BGA at all still get something in the BGA area.
+    if (chart.bgaEvents.empty() && player.stage == nullptr) {
+        if (startVideo(player, "romfs:/bga/fallback.mpg", 0.0)) player.videoLoop = true;
+    }
+
     std::printf("bga: %d events, %d images defined, jacket %s\n",
                 static_cast<int>(chart.bgaEvents.size()), static_cast<int>(chart.bmpPaths.size()),
                 player.stage ? "loaded" : "missing");
