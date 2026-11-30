@@ -1,14 +1,17 @@
-// User-editable lane bindings.
+// User-editable lane bindings, kept separate per key layout.
 //
-// A lane can hold any number of keyboard keys, controller buttons and stick
-// directions, because real layouts duplicate the middle keys and the scratch.
-// Stored as plain text next to the NRO:
+// A 5 key chart and a 7 key chart share the same physical pad, but players want
+// different bindings, so every layout (5 / 7 / 10 / 14) owns its own set.
 //
 //   sdmc:/switch/bms-nx/keymap.txt
 //
-//   layout 7
-//   padlabels 0
-//   lane 0 key 225 key 226 button 13 button 14 axis 0 -1
+//   version 3
+//   padlabels 1
+//   active 7
+//   [7]
+//   lane 0 key 225 key 226 button 13
+//   [5]
+//   lane 0 key 225
 //
 // Scancodes (not keycodes) keep the physical key position on any layout.
 #pragma once
@@ -19,10 +22,12 @@ namespace keymap {
 
 constexpr int kLanes = 16;
 constexpr int kMaxPerLane = 6;  // any mix of keys / buttons / stick directions
+constexpr int kLayouts = 4;     // 5, 7, 10 and 14 keys
 constexpr int kNoKey = 0;
 constexpr int kNoButton = -1;
 
-struct Map {
+// One layout's bindings.
+struct Set {
     int keys[kLanes][kMaxPerLane];
     int keyCount[kLanes];
     int buttons[kLanes][kMaxPerLane];
@@ -30,13 +35,22 @@ struct Map {
     int axes[kLanes][2];
     int axisDirs[kLanes][2];
     int axisCount[kLanes];
-
-    // 1 = SDL indices follow the printed labels (what Switch reports), 0 =
-    // positional. A mismatch here is what makes a pad feel "reversed".
-    int padLabels;
-    // 5 / 7 / 10 / 14: how many lanes the config screen edits.
-    int layout;
 };
+
+struct Map {
+    Set sets[kLayouts];
+    int active = 1;     // index into kLayoutList: 1 = 7 keys
+    int padLabels = 1;  // 1 = printed labels, 0 = positional
+};
+
+// 5, 7, 10, 14 keys, in the order the sets are stored.
+extern const int kLayoutList[kLayouts];
+int layoutIndexOf(int layout);
+int layoutOf(const Map& map);
+void setLayout(Map& map, int layout);
+
+const Set& activeSet(const Map& map);
+Set& activeSet(Map& map);
 
 Map defaults();
 
@@ -46,13 +60,8 @@ bool save(const std::string& path, const Map& map, std::string& error);
 int laneForScancode(const Map& map, int scancode);
 int laneForButton(const Map& map, int button);
 int laneForAxis(const Map& map, int axis, int value);
-
-// The controller index to *show* for a stored binding. Lookup compares against
-// the swapped index when padLabels is 0, so the label must apply the same
-// transform or the config screen lists names that contradict the actual key.
 int displayButton(const Map& map, int stored);
 
-// Adds a binding; the same control bound twice is ignored.
 void addKey(Map& map, int lane, int scancode);
 void addButton(Map& map, int lane, int button);
 void addAxis(Map& map, int lane, int axis, int dir);

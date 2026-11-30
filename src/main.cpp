@@ -104,6 +104,7 @@ struct PlaySession {
     int combo = 0;
     int maxCombo = 0;
     int exScore = 0;
+    float gauge = 100.0f;  // 0..100, drawn in the left column of the panel
     int counts[5] = {0, 0, 0, 0, 0};
     std::string lastJudge;
     double lastJudgeMs = -1.0e9;
@@ -303,6 +304,8 @@ void saveKeymap(App& app) {
 }
 
 void renderKeys(App& app) {
+    const keymap::Set& set = keymap::activeSet(app.keys);
+    const int layout = keymap::layoutOf(app.keys);
     SDL_SetRenderDrawColor(app.renderer, 8, 10, 18, 255);
     SDL_RenderClear(app.renderer);
     drawHeader(app, "KEY CONFIG");
@@ -311,13 +314,13 @@ void renderKeys(App& app) {
     font::drawText(app.renderer, 200, 88, 1, "KEYBOARD", 130, 150, 190);
     font::drawText(app.renderer, 560, 88, 1, "CONTROLLER", 130, 150, 190);
     font::drawText(app.renderer, 760, 88, 1, "STICK", 130, 150, 190);
-    font::drawText(app.renderer, 900, 88, 1,
-                   std::string("LAYOUT ") + std::to_string(app.keys.layout) + "K", 130, 150, 190);
+    font::drawText(app.renderer, 900, 88, 1, std::string("LAYOUT ") + std::to_string(layout) + "K",
+                   130, 150, 190);
 
     int rows = keymap::kLanes;
-    if (app.keys.layout == 5) rows = 6;        // scratch + 5 keys
-    else if (app.keys.layout == 7) rows = 8;   // scratch + 7 keys
-    else if (app.keys.layout == 10) rows = 10;
+    if (layout == 5) rows = 6;        // scratch + 5 keys
+    else if (layout == 7) rows = 8;   // scratch + 7 keys
+    else if (layout == 10) rows = 10;
     for (int i = 0; i < rows; i++) {
         const int y = 116 + i * 30;
         if (i == app.keyCursor) drawRect(app.renderer, 8, y - 4, kWidth - 16, 28, 40, 70, 120, 220);
@@ -330,19 +333,19 @@ void renderKeys(App& app) {
         const bool listeningAxis = (app.listenLane == i && app.listenAxis);
 
         std::string keys;
-        for (int j = 0; j < app.keys.keyCount[i]; j++) {
+        for (int j = 0; j < set.keyCount[i]; j++) {
             if (!keys.empty()) keys += " ";
-            keys += keyName(app.keys.keys[i][j]);
+            keys += keyName(set.keys[i][j]);
         }
         std::string buttons;
-        for (int j = 0; j < app.keys.buttonCount[i]; j++) {
+        for (int j = 0; j < set.buttonCount[i]; j++) {
             if (!buttons.empty()) buttons += " ";
-            buttons += buttonName(keymap::displayButton(app.keys, app.keys.buttons[i][j]));
+            buttons += buttonName(keymap::displayButton(app.keys, set.buttons[i][j]));
         }
         std::string axes;
-        for (int j = 0; j < app.keys.axisCount[i]; j++) {
+        for (int j = 0; j < set.axisCount[i]; j++) {
             if (!axes.empty()) axes += " ";
-            axes += axisName(app.keys.axes[i][j], app.keys.axisDirs[i][j]);
+            axes += axisName(set.axes[i][j], set.axisDirs[i][j]);
         }
         if (keys.empty()) keys = "-";
         if (buttons.empty()) buttons = "-";
@@ -500,6 +503,16 @@ void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound) {
         p.combo++;
         if (p.combo > p.maxCombo) p.maxCombo = p.combo;
     }
+    switch (r) {
+        case judge::Result::Perfect: p.gauge += 0.10f; break;
+        case judge::Result::Great: p.gauge += 0.04f; break;
+        case judge::Result::Good: break;
+        case judge::Result::Bad: p.gauge -= 0.50f; break;
+        default: p.gauge -= 2.00f; break;
+    }
+    if (p.gauge > 100.0f) p.gauge = 100.0f;
+    if (p.gauge < 0.0f) p.gauge = 0.0f;
+
     p.lastJudge = judge::name(r);
     p.lastJudgeMs = p.nowMs;
     const int lane = p.chart.notes[noteIndex].lane;
@@ -565,10 +578,25 @@ void updatePlay(App& app) {
     }
 }
 
-// X offset of one lane inside a field: lane 0 is the scratch column.
-int laneOffset(int slot) {
+// The sketch leaves a narrow column on the left of the panel for the gauge, and
+// the lanes are scaled to whatever width remains, so a 5 key chart gets wider
+// lanes instead of empty space.
+constexpr int kGaugeWidth = 16;
+
+int laneCountOf(const App& app);
+
+int keyColumnsOf(const App& app) { return laneCountOf(app) - 1; }
+
+int keyWidthOf(const App& app, int fieldWidth) {
+    const int keys = keyColumnsOf(app);
+    if (keys <= 0) return kKeyWidth;
+    const int available = fieldWidth - kGaugeWidth - kScratchWidth;
+    return available > 0 ? available / keys : kKeyWidth;
+}
+
+int laneOffset(int slot, int keyWidth) {
     if (slot <= 0) return 0;
-    return kScratchWidth + (slot - 1) * kKeyWidth;
+    return kScratchWidth + (slot - 1) * keyWidth;
 }
 
 int laneWidthOf(int slot) { return (slot <= 0) ? kScratchWidth : kKeyWidth; }
@@ -576,7 +604,7 @@ int laneWidthOf(int slot) { return (slot <= 0) ? kScratchWidth : kKeyWidth; }
 // How many lanes the play screen shows, which follows the key layout: a 5 key
 // chart has one scratch and five keys, not seven.
 int laneCountOf(const App& app) {
-    switch (app.keys.layout) {
+    switch (keymap::layoutOf(app.keys)) {
         case 5: return 6;
         case 10: return 10;
         case 14: return 16;
@@ -594,14 +622,20 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     const int laneY = textured ? sk.laneY : 0;
     const int laneH = textured ? sk.laneH : judgeY;
     const int lanes = laneCountOf(app);
-    auto skinLaneX = [&](int slot) -> int {
-        return (slot <= 0) ? left : (left + sk.scratchWidth + (slot - 1) * sk.laneWidth);
+    const int keys = lanes - 1;
+
+    // Left column reserved for the gauge, as in the layout sketch.
+    const int gaugeW = kGaugeWidth;
+    const int scratchW = textured ? sk.scratchWidth : kScratchWidth;
+    const int panelW = textured ? (sk.scratchWidth + (lanes - 1) * sk.laneWidth) : kFieldWidth;
+    // Lanes share whatever is left, so a 5 key chart gets wider lanes.
+    const int keyW = (keys > 0) ? (panelW - gaugeW - scratchW) / keys : kKeyWidth;
+    const int fieldWidth = gaugeW + scratchW + keys * keyW;
+
+    auto laneX = [&](int slot) -> int {
+        return left + gaugeW + ((slot <= 0) ? 0 : (scratchW + (slot - 1) * keyW));
     };
-    auto skinLaneW = [&](int slot) -> int {
-        return (slot <= 0) ? sk.scratchWidth : sk.laneWidth;
-    };
-    const int fieldWidth = textured ? (sk.scratchWidth + (lanes - 1) * sk.laneWidth)
-                                    : (kScratchWidth + (lanes - 1) * kKeyWidth);
+    auto laneW = [&](int slot) -> int { return (slot <= 0) ? scratchW : keyW; };
     PlaySession& p = app.play;
 
     skin::Rect panelRect = sk.panelRect;
@@ -617,10 +651,10 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     }
 
     for (int slot = 0; slot < lanes; slot++) {
-        const int x = (textured ? skinLaneX(slot) : (left + laneOffset(slot))) +
-                      (textured ? sk.laneInset : 0);
-        const int w = (textured ? (skinLaneW(slot) - sk.laneGap) : laneWidthOf(slot)) -
-                      (textured ? 2 * sk.laneInset : 0);
+        const int inset = textured ? sk.laneInset : 0;
+        const int gap = textured ? sk.laneGap : 2;
+        const int x = laneX(slot) + inset;
+        const int w = laneW(slot) - gap - 2 * inset;
 
         if (textured && sk.lane[slot]) {
             skin::draw(app.renderer, sk.lane[slot], skin::Rect{x, laneY, w, laneH});
@@ -658,7 +692,20 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     // A decorative panel can sit above the rails, under the notes.
     if (textured && sk.panel && sk.panelLayer == 1) skin::draw(app.renderer, sk.panel, panelRect);
 
-    if (!textured) drawRect(app.renderer, left, judgeY, fieldWidth, 4, 255, 90, 120);
+    // Gauge column: a vertical bar filling from the bottom.
+    {
+        const int gx = left + 2;
+        const int gw = gaugeW - 6;
+        drawRect(app.renderer, gx, laneY, gw, laneH, 20, 24, 36, 200);
+        const float g = p.gauge < 0.0f ? 0.0f : (p.gauge > 100.0f ? 100.0f : p.gauge);
+        const int gh = static_cast<int>(laneH * (g / 100.0f));
+        const Uint8 cr = g > 60.0f ? 120 : 255;
+        const Uint8 cg = g > 60.0f ? 220 : (g > 30.0f ? 200 : 120);
+        const Uint8 cb = g > 60.0f ? 255 : 120;
+        drawRect(app.renderer, gx, laneY + laneH - gh, gw, gh, cr, cg, cb);
+    }
+
+    if (!textured) drawRect(app.renderer, left + gaugeW, judgeY, fieldWidth - gaugeW, 4, 255, 90, 120);
 
     // With fewer lanes than the panel was drawn for, cover the leftover space.
     if (textured && sk.cover) {
@@ -678,11 +725,11 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
 
         const int slot = n.lane - laneBase;
         if (slot < 0 || slot >= lanes) continue;
-        const int x = textured ? skinLaneX(slot) : (left + laneOffset(slot));
-        const int laneW = textured ? skinLaneW(slot) : laneWidthOf(slot);
-        const int w = textured ? (laneW - 8) : (laneW - 6);
+        const int x = laneX(slot);
+        const int laneWidth = laneW(slot);
+        const int w = laneWidth - 8;  // small border gap around the note
         const int noteH = textured ? sk.noteHeight : 18;
-        const int nx = x + (laneW - w) / 2;
+        const int nx = x + (laneWidth - w) / 2;
         const int y = judgeY - static_cast<int>(delta * kPixelsPerMs) - noteH / 2;
         if (y < laneY || y > judgeY + 8) continue;
 
@@ -1052,9 +1099,10 @@ void handlePadButton(App& app, Uint8 button) {
             const int order[4] = {5, 7, 10, 14};
             int idx = 0;
             for (int i = 0; i < 4; i++)
-                if (order[i] == app.keys.layout) idx = i;
-            app.keys.layout = order[(idx + 1) % 4];
-            if (app.keyCursor >= app.keys.layout) app.keyCursor = 0;
+                if (order[i] == keymap::layoutOf(app.keys)) idx = i;
+            const int next = order[(idx + 1) % 4];
+            keymap::setLayout(app.keys, next);
+            app.keyCursor = 0;
             saveKeymap(app);
         }
         return;

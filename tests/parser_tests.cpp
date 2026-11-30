@@ -450,9 +450,8 @@ void testJudgementWindows() {
 // thing standing between a player and their layout.
 void testKeymapRoundTrip() {
     keymap::Map map = keymap::defaults();
-    // Three keys, two buttons and a stick direction on one lane: real layouts
-    // duplicate the scratch and the middle keys.
     keymap::clearLane(map, 3);
+    // Three keys, two buttons and a stick direction on one lane.
     keymap::addKey(map, 3, 42);
     keymap::addKey(map, 3, 43);
     keymap::addKey(map, 3, 44);
@@ -467,9 +466,10 @@ void testKeymapRoundTrip() {
 
     keymap::Map loaded;
     check(keymap::load(path, loaded, err), "keymap loads", err);
-    check(loaded.keyCount[3] == 3, "three keys survive", std::to_string(loaded.keyCount[3]));
-    check(loaded.buttonCount[3] == 2, "two buttons survive", std::to_string(loaded.buttonCount[3]));
-    check(loaded.axisCount[3] == 1, "stick direction survives");
+    const keymap::Set& set = keymap::activeSet(loaded);
+    check(set.keyCount[3] == 3, "three keys survive", std::to_string(set.keyCount[3]));
+    check(set.buttonCount[3] == 2, "two buttons survive", std::to_string(set.buttonCount[3]));
+    check(set.axisCount[3] == 1, "stick direction survives");
     check(keymap::laneForScancode(loaded, 44) == 3, "each key maps back to the lane");
     check(keymap::laneForScancode(loaded, 43) == 3, "second key maps back too");
     check(keymap::laneForButton(loaded, 12) == 3, "second button maps back");
@@ -477,10 +477,18 @@ void testKeymapRoundTrip() {
     check(keymap::laneForAxis(loaded, 2, 20000) == -1, "opposite direction does not fire");
     check(keymap::laneForScancode(loaded, 9999) == -1, "unknown scancode is unbound");
 
-    // A missing file falls back to defaults instead of failing.
+    // Layouts must not leak into each other: a 5 key binding stays in 5 key.
+    keymap::setLayout(loaded, 5);
+    keymap::clearLane(loaded, 1);
+    keymap::addKey(loaded, 1, 77);
+    check(keymap::laneForScancode(loaded, 77) == 1, "5 key binding lives in the 5 key set");
+    keymap::setLayout(loaded, 7);
+    check(keymap::laneForScancode(loaded, 77) == -1, "7 key set does not see the 5 key binding");
+    check(keymap::laneForScancode(loaded, 44) == 3, "7 key bindings survived the switch");
+
     keymap::Map fallback;
     check(!keymap::load("no_such_keymap.txt", fallback, err), "missing keymap reports false");
-    check(keymap::laneForScancode(fallback, keymap::defaults().keys[1][0]) == 1,
+    check(keymap::laneForScancode(fallback, keymap::defaults().sets[1].keys[1][0]) == 1,
           "missing keymap keeps defaults");
 
     std::remove(path);
