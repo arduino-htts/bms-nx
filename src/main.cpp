@@ -1212,10 +1212,24 @@ bool init(App& app, const std::string& root) {
     // assets (per-lane notes, split judgement images...) ship without a code
     // change.
     {
+        // The bundled skin is refreshed whenever its version changes, not just
+        // on the first run: otherwise a fixed asset (say a transparent explosion
+        // sheet) never reaches an SD card that already has the old copy.
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
+        const char* kSkinVersion = "2";
+        bool needsCopy = false;
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);
+            std::ifstream versionFile(target + "version.txt");
+            std::string have;
+            std::getline(versionFile, have);
+            while (!have.empty() && (have.back() == '\r' || have.back() == ' ')) have.pop_back();
+            needsCopy = (have != kSkinVersion);
         } else {
+            needsCopy = true;
+        }
+
+        if (needsCopy) {
             mkdir("sdmc:/switch/bms-nx/skins", 0777);
             mkdir(target.c_str(), 0777);
             int copied = 0;
@@ -1241,7 +1255,12 @@ bool init(App& app, const std::string& root) {
                 }
                 closedir(dir);
             }
-            std::printf("skin: copied %d bundled files to the SD card\n", copied);
+            if (FILE* vf = std::fopen((target + "version.txt").c_str(), "wb")) {
+                std::fprintf(vf, "%s\n", kSkinVersion);
+                std::fclose(vf);
+            }
+            std::printf("skin: copied %d bundled files to the SD card (version %s)\n", copied,
+                        kSkinVersion);
         }
     }
 
