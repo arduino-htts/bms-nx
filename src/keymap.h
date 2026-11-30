@@ -17,11 +17,18 @@
 namespace keymap {
 
 constexpr int kLanes = 16;
+// Play-mode presets, which decide how many lanes the config screen edits.
+enum class Layout { FiveKey = 5, SevenKey = 7, TenKey = 10, DoublePlay = 14 };
 constexpr int kNoKey = 0;
 constexpr int kNoButton = -1;
 
 struct Map {
     int key[kLanes];
+    // Analogue stick directions, which suit the scratch: an axis index plus the
+    // direction (-1 or +1). -1 means unbound.
+    int axis[kLanes];
+    int axisDir[kLanes];
+    int layout = 7;
     // Two controller buttons per lane: on 7/5 key layouts the middle keys and
     // the scratch are usually covered by two fingers, so players want both.
     int button[kLanes];
@@ -42,5 +49,7 @@ bool save(const std::string& path, const Map& map, std::string& error);
 // Lane bound to this scancode/button, or -1.
 int laneForScancode(const Map& map, int scancode);
 int laneForButton(const Map& map, int button);
+// Lane triggered by an axis crossing its threshold, or -1.
+int laneForAxis(const Map& map, int axis, int value);
 
 }  // namespace keymap

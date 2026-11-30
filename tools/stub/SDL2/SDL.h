@@ -8,6 +8,7 @@
 
 typedef uint8_t Uint8;
 typedef uint16_t Uint16;
+typedef int16_t Sint16;
 typedef int32_t Sint32;
 typedef uint32_t Uint32;
 typedef Sint32 SDL_Keycode;
@@ -39,12 +40,17 @@ union SDL_Event {
     struct {
         Sint32 which;
     } cdevice;
+    struct {
+        Uint8 axis;
+        Sint16 value;
+    } caxis;
 };
 
 enum {
     SDL_QUIT = 0x100,
     SDL_KEYDOWN = 0x300,
-    SDL_CONTROLLERBUTTONDOWN = 0x650,
+    SDL_CONTROLLERAXISMOTION = 0x650,
+    SDL_CONTROLLERBUTTONDOWN = 0x651,
     SDL_CONTROLLERDEVICEADDED = 0x653,
     SDL_CONTROLLERDEVICEREMOVED = 0x654,
 };
@@ -177,3 +183,9 @@ const char* SDL_GetScancodeName(SDL_Scancode scancode);
 const char* SDL_GameControllerGetStringForButton(SDL_GameControllerButton button);
 
 int SDL_QueryTexture(SDL_Texture* t, Uint32* format, int* access, int* w, int* h);
+typedef struct SDL_ControllerAxisEvent {
+    Uint32 type;
+    Uint32 which;
+    Uint8 axis;
+    Sint16 value;
+} SDL_ControllerAxisEvent;

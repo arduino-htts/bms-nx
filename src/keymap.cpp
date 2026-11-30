@@ -45,6 +45,8 @@ Map defaults() {
         m.key[i] = kNoKey;
         m.button[i] = kNoButton;
         m.button2[i] = kNoButton;
+        m.axis[i] = -1;
+        m.axisDir[i] = 0;
     }
 
     // 1P, LR2/IIDX style.
@@ -87,6 +89,10 @@ Map defaults() {
     m.button2[6] = kBtnB;              // key 6 also on B
     m.button2[7] = kBtnX;              // key 7 also on X
     m.button2[0] = kBtnDpadRight;      // scratch also on right d-pad
+
+    // Stick directions bound to the scratch, which is the natural fit on a pad.
+    m.axis[0] = 0;   // left stick X
+    m.axisDir[0] = -1;
     return m;
 }
 
@@ -126,6 +132,15 @@ bool load(const std::string& path, Map& out, std::string& error) {
                 int flag = 0;
                 ss >> flag;
                 m.padLabels = (flag != 0) ? 1 : 0;
+            } else if (token == "axis") {
+                int a = -1, d = 0;
+                ss >> a >> d;
+                m.axis[lane] = a;
+                m.axisDir[lane] = (d >= 0) ? 1 : -1;
+            } else if (token == "layout") {
+                int v = 7;
+                ss >> v;
+                m.layout = v;
             } else if (token == "button2") {
                 int code = kNoButton;
                 ss >> code;
@@ -146,11 +161,13 @@ bool save(const std::string& path, const Map& map, std::string& error) {
     f << "# bms-nx keymap\n";
     f << "# padlabels 1 = A/B/X/Y follow the printed labels, 0 = positional\n";
     f << "padlabels " << map.padLabels << "\n";
-    f << "# lane <n> key <SDL scancode> button <SDL controller button> [button2 <...>]\n";
+    f << "# layout 5 | 7 | 10 | 14 sets how many lanes the config screen edits\n";
+    f << "layout " << map.layout << "\n";
+    f << "# lane <n> key <scancode> button <button> button2 <button> axis <axis> <dir>\n";
     f << "# key 0 = unbound, button -1 = unbound\n";
     for (int i = 0; i < kLanes; i++)
         f << "lane " << i << " key " << map.key[i] << " button " << map.button[i] << " button2 "
-          << map.button2[i] << "\n";
+          << map.button2[i] << " axis " << map.axis[i] << " " << map.axisDir[i] << "\n";
     return static_cast<bool>(f);
 }
 
@@ -173,6 +190,17 @@ int faceSwapped(int button) {
     }
 }
 }  // namespace
+
+int laneForAxis(const Map& map, int axis, int value) {
+    if (axis < 0) return -1;
+    constexpr int kThreshold = 16000;  // roughly half deflection
+    for (int i = 0; i < kLanes; i++) {
+        if (map.axis[i] != axis) continue;
+        if (map.axisDir[i] >= 0 && value > kThreshold) return i;
+        if (map.axisDir[i] < 0 && value < -kThreshold) return i;
+    }
+    return -1;
+}
 
 int laneForButton(const Map& map, int button) {
     if (button < 0) return -1;

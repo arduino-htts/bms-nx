@@ -100,6 +100,7 @@ struct App {
     int keyCursor = 0;      // selected lane in the key config screen
     int listenLane = -1;    // lane waiting for a key press
     bool listenButton = false;  // waiting for a controller button instead
+    bool listenAxis = false;    // waiting for a stick direction
     bms::Chart chart;
     std::string infoError;
     PlaySession play;
@@ -251,8 +252,14 @@ void renderKeys(App& app) {
     font::drawText(app.renderer, 40, 88, 1, "LANE", 130, 150, 190);
     font::drawText(app.renderer, 200, 88, 1, "KEYBOARD", 130, 150, 190);
     font::drawText(app.renderer, 560, 88, 1, "CONTROLLER", 130, 150, 190);
+    font::drawText(app.renderer, 760, 88, 1, "STICK", 130, 150, 190);
+    font::drawText(app.renderer, 900, 88, 1,
+                   std::string("LAYOUT ") + std::to_string(app.keys.layout) + "K", 130, 150, 190);
 
-    const int rows = keymap::kLanes;
+    int rows = keymap::kLanes;
+    if (app.keys.layout == 5) rows = 6;        // scratch + 5 keys
+    else if (app.keys.layout == 7) rows = 8;   // scratch + 7 keys
+    else if (app.keys.layout == 10) rows = 10;
     for (int i = 0; i < rows; i++) {
         const int y = 116 + i * 30;
         if (i == app.keyCursor) drawRect(app.renderer, 8, y - 4, kWidth - 16, 28, 40, 70, 120, 220);
@@ -270,13 +277,21 @@ void renderKeys(App& app) {
                        listeningBtn ? std::string("<PRESS A BUTTON>") : buttonName(app.keys.button[i]),
                        listeningBtn ? 255 : 200, listeningBtn ? 220 : 220,
                        listeningBtn ? 120 : 240);
+        const bool listeningAxis = (app.listenLane == i && app.listenAxis);
+        std::string axisText = "-";
+        if (listeningAxis) axisText = "<MOVE A STICK>";
+        else if (app.keys.axis[i] >= 0)
+            axisText = "A" + std::to_string(app.keys.axis[i]) +
+                       (app.keys.axisDir[i] < 0 ? "-" : "+");
+        font::drawText(app.renderer, 760, y, 1, axisText, listeningAxis ? 255 : 190,
+                       listeningAxis ? 220 : 190, listeningAxis ? 120 : 220);
     }
 
     font::drawText(app.renderer, 40, 620, 1,
                    std::string("PAD ORDER: ") + (app.keys.padLabels ? "LABELS (A ON RIGHT)"
                                                                    : "POSITIONAL (BOTTOM FIRST)"),
                    200, 210, 240);
-    drawFooter(app, "UP/DOWN: LANE  A: KEY  Y: PAD  B: PAD ORDER  X: CLEAR  START: SAVE");
+    drawFooter(app, "A: KEY  Y: PAD  RB: STICK  LB: LAYOUT  B: PAD ORDER  X: CLEAR  START: SAVE");
 }
 
 // ---------------------------------------------------------------------- play
@@ -331,7 +346,6 @@ bool startPlay(App& app) {
     }
 
     s.autoplay = app.preAutoplay;
-    bga::load(app.bgaPlayer, s.chart);
     if (!audio::init()) {
         s.error = "audio device failed to open";
         app.play = std::move(s);
@@ -341,6 +355,9 @@ bool startPlay(App& app) {
     audio::stopAll();
     s.zeroMs = audio::positionMs();
     app.play = std::move(s);
+    // Load the BGA only after the session owns the chart: it keeps a pointer to
+    // it, so loading against the local copy left a dangling reference.
+    bga::load(app.bgaPlayer, app.play.chart);
     app.screen = Screen::Play;
     return true;
 }
@@ -876,9 +893,23 @@ void handlePadButton(App& app, Uint8 button) {
             app.keys.key[app.keyCursor] = keymap::kNoKey;
             app.keys.button[app.keyCursor] = keymap::kNoButton;
             app.keys.button2[app.keyCursor] = keymap::kNoButton;
+            app.keys.axis[app.keyCursor] = -1;
+            app.keys.axisDir[app.keyCursor] = 0;
             saveKeymap(app);
         } else if (button == SDL_CONTROLLER_BUTTON_B) {
             app.keys.padLabels = app.keys.padLabels ? 0 : 1;
+            saveKeymap(app);
+        } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
+            app.listenLane = app.keyCursor;
+            app.listenButton = false;
+            app.listenAxis = true;
+        } else if (button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
+            const int order[4] = {5, 7, 10, 14};
+            int idx = 0;
+            for (int i = 0; i < 4; i++)
+                if (order[i] == app.keys.layout) idx = i;
+            app.keys.layout = order[(idx + 1) % 4];
+            if (app.keyCursor >= app.keys.layout) app.keyCursor = 0;
             saveKeymap(app);
         }
         return;
@@ -915,9 +946,6 @@ bool init(App& app, const std::string& root) {
     // opened and every character falls back to a placeholder box.
     romfsInit();
 #endif
-    // Nintendo controllers print A on the right and B at the bottom: map by
-    // label, not by position.
-    SDL_SetHint("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "1");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO) != 0) {
         std::printf("SDL_Init failed: %s\n", SDL_GetError());
         return false;
@@ -1031,6 +1059,26 @@ int main(int argc, char** argv) {
                 case SDL_CONTROLLERBUTTONDOWN:
                     handlePadButton(app, event.cbutton.button);
                     break;
+                case SDL_CONTROLLERAXISMOTION: {
+                    const int axis = event.caxis.axis;
+                    const int value = event.caxis.value;
+                    if (app.screen == Screen::Keys) {
+                        if (app.listenLane >= 0 && app.listenAxis) {
+                            constexpr int kThreshold = 16000;
+                            if (value > kThreshold || value < -kThreshold) {
+                                app.keys.axis[app.listenLane] = axis;
+                                app.keys.axisDir[app.listenLane] = value < 0 ? -1 : 1;
+                                app.listenLane = -1;
+                                app.listenAxis = false;
+                                saveKeymap(app);
+                            }
+                        }
+                    } else if (app.screen == Screen::Play) {
+                        const int lane = keymap::laneForAxis(app.keys, axis, value);
+                        if (lane >= 0 && value != 0) pressLane(app, lane);
+                    }
+                    break;
+                }
                 case SDL_CONTROLLERDEVICEADDED:
                     if (!app.pad) app.pad = SDL_GameControllerOpen(event.cdevice.which);
                     break;
