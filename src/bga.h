@@ -54,6 +54,9 @@ void tickVideo(Player& player, double nowMs);
 void draw(Player& player, int x, int y, int w, int h);
 // Fills `area` completely: scaled to cover, cropped, centred.
 void drawCover(Player& player, int x, int y, int w, int h);
+// True when the jacket is what would be drawn (no video, no BGA image yet).
+bool showingStage(const Player& player);
+
 void shutdown(Player& player);
 
 }  // namespace bga

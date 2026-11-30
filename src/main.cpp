@@ -679,6 +679,19 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     else if (sk.panelFollowsField)
         panelRect.x = left;  // keep x glued to the playfield position
 
+    // Gauge column: a vertical bar filling from the bottom.
+    {
+        const int gx = left + 2;
+        const int gw = gaugeW - 6;
+        drawRect(app.renderer, gx, laneY, gw, laneH, 20, 24, 36, 200);
+        const float g = p.gauge < 0.0f ? 0.0f : (p.gauge > 100.0f ? 100.0f : p.gauge);
+        const int gh = static_cast<int>(laneH * (g / 100.0f));
+        const Uint8 cr = g > 60.0f ? 120 : 255;
+        const Uint8 cg = g > 60.0f ? 220 : (g > 30.0f ? 200 : 120);
+        const Uint8 cb = g > 60.0f ? 255 : 120;
+        drawRect(app.renderer, gx, laneY + laneH - gh, gw, gh, cr, cg, cb);
+    }
+
     if (textured && sk.panel && sk.panelLayer == 0) {
         skin::draw(app.renderer, sk.panel, panelRect);
     } else if (!textured) {
@@ -719,31 +732,21 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
                 SDL_SetTextureBlendMode(sk.explosion, SDL_BLENDMODE_BLEND);
             }
         }
-        if (since >= 0.0 && since < 180.0) {
-            const Uint8 alpha = static_cast<Uint8>(180.0 * (1.0 - since / 180.0));
+        const bool held = p.laneHeld[lane];
+        if (held || (since >= 0.0 && since < 180.0)) {
+            // Full brightness while the button is down, then a short fade.
+            const Uint8 alpha =
+                held ? 230 : static_cast<Uint8>(180.0 * (1.0 - since / 180.0));
             if (textured && sk.beam[slot])
                 skin::draw(app.renderer, sk.beam[slot], skin::Rect{x, laneY, w, laneH}, 255, 255,
                            255, alpha);
             else
                 drawRect(app.renderer, x, laneY, w, laneH, 90, 170, 255,
-                         static_cast<Uint8>(alpha / 3));
+                         static_cast<Uint8>(alpha / 2));
         }
     }
     // A decorative panel can sit above the rails, under the notes.
     if (textured && sk.panel && sk.panelLayer == 1) skin::draw(app.renderer, sk.panel, panelRect);
-
-    // Gauge column: a vertical bar filling from the bottom.
-    {
-        const int gx = left + 2;
-        const int gw = gaugeW - 6;
-        drawRect(app.renderer, gx, laneY, gw, laneH, 20, 24, 36, 200);
-        const float g = p.gauge < 0.0f ? 0.0f : (p.gauge > 100.0f ? 100.0f : p.gauge);
-        const int gh = static_cast<int>(laneH * (g / 100.0f));
-        const Uint8 cr = g > 60.0f ? 120 : 255;
-        const Uint8 cg = g > 60.0f ? 220 : (g > 30.0f ? 200 : 120);
-        const Uint8 cb = g > 60.0f ? 255 : 120;
-        drawRect(app.renderer, gx, laneY + laneH - gh, gw, gh, cr, cg, cb);
-    }
 
     if (!textured) drawRect(app.renderer, left + gaugeW, judgeY, fieldWidth - gaugeW, 4, 255, 90, 120);
 
@@ -985,6 +988,9 @@ void renderPlay(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 6, 8, 14, 255);
     SDL_RenderClear(app.renderer);
 
+    // Jacket behind everything when there is no BGA to show.
+    if (bga::showingStage(app.bgaPlayer)) bga::drawCover(app.bgaPlayer, 0, 0, kWidth, kHeight);
+
     bool doublePlay = false;
     for (const bms::Note& n : p.chart.notes)
         if (n.lane >= 8) {
@@ -1013,8 +1019,9 @@ void renderPlay(App& app) {
     const int fieldL = fieldLeftOf(app);
     const int fieldW = fieldWidthOf(app);
 
-    // BGA (or the jacket before the song starts) fills the unused side.
-    if (!doublePlay) {
+    // The jacket is a backdrop for the whole screen; real BGA lives beside the
+    // playfield in the space the field does not use.
+    if (!doublePlay && !bga::showingStage(app.bgaPlayer)) {
         if (fieldL + fieldW + 40 < kWidth)
             bga::draw(app.bgaPlayer, fieldL + fieldW + 8, 0, kWidth - fieldL - fieldW - 16, kHeight);
         else if (fieldL > 40)

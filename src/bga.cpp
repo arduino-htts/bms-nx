@@ -361,6 +361,10 @@ void drawCover(Player& player, int x, int y, int w, int h) {
     SDL_RenderSetClipRect(player.renderer, nullptr);
 }
 
+bool showingStage(const Player& player) {
+    return player.stage != nullptr && !player.videoActive && player.current == player.stage;
+}
+
 void shutdown(Player& player) {
     stopVideo(player);
     for (auto& kv : player.cache)
