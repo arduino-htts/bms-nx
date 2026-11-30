@@ -619,7 +619,8 @@ void drawJudgeAndCombo(App& app, int fieldLeft, int fieldWidth) {
         const int cw = 36, ch = 56;
         const double cs = 1.0 + 0.30 * bounce;
         int x = centerX - (cw * static_cast<int>(std::strlen(text))) / 2;
-        const int y = sk.laneY + 24 - static_cast<int>(12.0 * bounce);
+        // One combo line below the top of the lanes, per the layout request.
+        const int y = sk.laneY + sk.ez2ComboDy - static_cast<int>(12.0 * bounce);
         for (const char* c = text; *c; c++) {
             const int d = *c - '0';
             if (d < 0 || d > 9) continue;
@@ -637,7 +638,7 @@ void drawJudgeAndCombo(App& app, int fieldLeft, int fieldWidth) {
 
     // IIDX: combo sits to the right of the judgement text, no bounce.
     const int cw = 36, ch = 56;
-    const int x = centerX + w / 2 + 12;
+    const int x = centerX + w / 2 + sk.iidxComboGap;
     const int y = textY + (baseH - ch) / 2;
     for (const char* c = text; *c; c++) {
         const int d = *c - '0';

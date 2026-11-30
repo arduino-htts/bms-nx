@@ -42,6 +42,10 @@ struct Skin {
     //   1 = IIDX style - fixed judge text with the combo to its right, colours
     //                    flash on change and a perfect flashes through hues.
     int judgeStyle = 1;
+    // EZ2: how far below lane_y the combo sits (roughly one combo line).
+    // IIDX: horizontal gap between the judgement text and the combo; 0 hugs it.
+    int ez2ComboDy = 80;
+    int iidxComboGap = 0;
 
     // Textures (nullptr = not provided)
     SDL_Texture* panel = nullptr;

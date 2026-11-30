@@ -77,6 +77,8 @@ def main():
     combo_x = get_int(cfg, "layout", "combo_x", 24)
     combo_y = get_int(cfg, "layout", "combo_y", 600)
     judge_style = get(cfg, "layout", "judge_style", "iidx")
+    ez2_combo_dy = get_int(cfg, "layout", "ez2_combo_dy", 80)
+    iidx_combo_gap = get_int(cfg, "layout", "iidx_combo_gap", 0)
     playfield = get(cfg, "layout", "playfield", "center")
 
     field_w = scratch_w + 7 * lane_w
@@ -149,10 +151,10 @@ def main():
         if judge_style == "ez2":
             # On the lanes near the top of the playfield, centred.
             cx = center_x - (36 * 3) // 2
-            cy = lane_y + 24
+            cy = lane_y + ez2_combo_dy
         else:
             # To the right of the judgement text.
-            cx = center_x + judge_w // 2 + 12
+            cx = center_x + judge_w // 2 + iidx_combo_gap
             cy = judge_text_y + 4
         x = cx
         for digit in [1, 2, 3]:
