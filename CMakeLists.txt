@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(bms_nx VERSION 0.1.0 LANGUAGES CXX)
+project(bms_nx VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,8 +7,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Parser + formatting: no SDL, no libnx, so it also builds on a PC and is unit
 # tested there.
-add_library(bms_core src/bms.cpp src/encoding.cpp src/wav.cpp)
+add_library(bms_core src/bms.cpp src/encoding.cpp src/wav.cpp vendor/stb_vorbis.c)
 target_include_directories(bms_core PUBLIC src)
+target_include_directories(bms_core PRIVATE vendor)
 target_compile_options(bms_core PRIVATE -Wall -Wextra -Wpedantic)
 
 if(NOT NINTENDO_SWITCH)

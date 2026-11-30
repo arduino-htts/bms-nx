@@ -52,6 +52,11 @@ struct Chart {
 
     // Keysound indices actually referenced, so the loader can skip unused files.
     std::vector<int> usedWavs;
+
+    // Objects seen per channel ("01", "04", "11"...), including the channels we
+    // deliberately ignore. Written to the play log so a noisy chart can be
+    // diagnosed without guessing.
+    std::vector<std::pair<std::string, int>> channelObjectCounts;
 };
 
 struct Entry {

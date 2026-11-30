@@ -1,8 +1,12 @@
 #include "wav.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <fstream>
+
+#include "../vendor/stb_vorbis.h"
 
 namespace wav {
 namespace {
@@ -19,6 +23,34 @@ int16_t clamp16(float v) {
     if (v > 32767.0f) return 32767;
     if (v < -32768.0f) return -32768;
     return static_cast<int16_t>(v);
+}
+
+// Interleaved 16-bit frames -> interleaved stereo 48 kHz.
+bool convertToStereo48(const int16_t* src, int srcFrames, int channels, int rate, Sample& out) {
+    if (srcFrames <= 0 || channels < 1 || rate <= 0) return false;
+    const double ratio = static_cast<double>(rate) / static_cast<double>(kSampleRate);
+    const size_t dstFrames = static_cast<size_t>(std::ceil(static_cast<double>(srcFrames) / ratio));
+    out.pcm.assign(dstFrames * 2, 0);
+    out.frames = static_cast<int>(dstFrames);
+
+    auto at = [&](size_t frame, int channel) -> float {
+        if (frame >= static_cast<size_t>(srcFrames)) frame = static_cast<size_t>(srcFrames) - 1;
+        const int ch = (channels >= 2) ? channel : 0;
+        return static_cast<float>(
+                   src[frame * static_cast<size_t>(channels) + static_cast<size_t>(ch)]) /
+               32768.0f;
+    };
+
+    for (size_t i = 0; i < dstFrames; i++) {
+        const double srcPos = static_cast<double>(i) * ratio;
+        const size_t i0 = static_cast<size_t>(srcPos);
+        const float t = static_cast<float>(srcPos - static_cast<double>(i0));
+        const float l = at(i0, 0) + (at(i0 + 1, 0) - at(i0, 0)) * t;
+        const float r = at(i0, 1) + (at(i0 + 1, 1) - at(i0, 1)) * t;
+        out.pcm[i * 2 + 0] = clamp16(l * 32768.0f);
+        out.pcm[i * 2 + 1] = clamp16(r * 32768.0f);
+    }
+    return true;
 }
 
 // Converts one source frame to a stereo float pair in [-1, 1].
@@ -52,6 +84,44 @@ void frameAt(const uint8_t* data, size_t frameIndex, int channels, int bits, boo
     r = (channels >= 2) ? values[1] : values[0];
 }
 
+bool decodeOgg(const std::string& path, Sample& out, std::string& error) {
+    int err = 0;
+    stb_vorbis* v = stb_vorbis_open_filename(path.c_str(), &err, nullptr);
+    if (!v) {
+        error = "not an ogg vorbis file (error " + std::to_string(err) + ")";
+        return false;
+    }
+    const stb_vorbis_info info = stb_vorbis_get_info(v);
+    const int channels = info.channels;
+    if (channels < 1) {
+        stb_vorbis_close(v);
+        error = "ogg has no channels";
+        return false;
+    }
+    const int rate = static_cast<int>(info.sample_rate);
+
+    // Pull the whole stream: BMS keysounds are short, and the mixer wants a
+    // stable buffer it can point voices at.
+    constexpr int kChunk = 4096;
+    std::vector<int16_t> all;
+    std::vector<int16_t> tmp(static_cast<size_t>(kChunk) * static_cast<size_t>(channels));
+    for (;;) {
+        const int got = stb_vorbis_get_samples_short_interleaved(v, channels, tmp.data(),
+                                                                static_cast<int>(tmp.size()));
+        if (got <= 0) break;
+        all.insert(all.end(), tmp.begin(),
+                   tmp.begin() + static_cast<size_t>(got) * static_cast<size_t>(channels));
+    }
+    stb_vorbis_close(v);
+
+    const int frames = static_cast<int>(all.size() / static_cast<size_t>(std::max(channels, 1)));
+    if (frames <= 0) {
+        error = "ogg decoded to nothing";
+        return false;
+    }
+    return convertToStereo48(all.data(), frames, channels, rate, out);
+}
+
 }  // namespace
 
 bool decode(const uint8_t* data, size_t size, Sample& out, std::string& error) {
@@ -78,7 +148,8 @@ bool decode(const uint8_t* data, size_t size, Sample& out, std::string& error) {
             channels = le16(data + body + 2);
             rate = static_cast<int>(le32(data + body + 4));
             bits = le16(data + body + 14);
-            isFloat = (format == 3) || (format == 0xFFFE && chunkSize >= 18 && le16(data + body + 24) == 3);
+            isFloat =
+                (format == 3) || (format == 0xFFFE && chunkSize >= 18 && le16(data + body + 24) == 3);
         } else if (std::memcmp(id, "data", 4) == 0) {
             pcm = data + body;
             pcmSize = chunkSize;
@@ -103,35 +174,35 @@ bool decode(const uint8_t* data, size_t size, Sample& out, std::string& error) {
         return false;
     }
 
-    const double ratio = static_cast<double>(rate) / static_cast<double>(kSampleRate);
-    const size_t dstFrames = static_cast<size_t>(std::ceil(static_cast<double>(srcFrames) / ratio));
-    out.pcm.resize(dstFrames * 2);
-    out.frames = static_cast<int>(dstFrames);
-
-    for (size_t i = 0; i < dstFrames; i++) {
-        const double srcPos = static_cast<double>(i) * ratio;
-        const size_t i0 = static_cast<size_t>(srcPos);
-        const size_t i1 = (i0 + 1 < srcFrames) ? i0 + 1 : i0;
-        const float t = static_cast<float>(srcPos - static_cast<double>(i0));
-        float l0, r0, l1, r1;
-        frameAt(pcm, i0, channels, bits, isFloat, sampleBytes, l0, r0);
-        frameAt(pcm, i1, channels, bits, isFloat, sampleBytes, l1, r1);
-        const float l = l0 + (l1 - l0) * t;
-        const float r = r0 + (r1 - r0) * t;
-        out.pcm[i * 2 + 0] = clamp16(l * 32768.0f);
-        out.pcm[i * 2 + 1] = clamp16(r * 32768.0f);
+    // Normalise to interleaved s16 first, then share the resampler with ogg.
+    std::vector<int16_t> interleaved(srcFrames * 2);
+    for (size_t i = 0; i < srcFrames; i++) {
+        float l = 0.0f, r = 0.0f;
+        frameAt(pcm, i, channels, bits, isFloat, sampleBytes, l, r);
+        interleaved[i * 2 + 0] = clamp16(l * 32768.0f);
+        interleaved[i * 2 + 1] = clamp16(r * 32768.0f);
     }
-    return true;
+    return convertToStereo48(interleaved.data(), static_cast<int>(srcFrames), 2, rate, out);
 }
 
 bool load(const std::string& path, Sample& out, std::string& error) {
+    std::string lowered;
+    for (char c : path) lowered += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const bool looksOgg = lowered.size() > 4 && lowered.compare(lowered.size() - 4, 4, ".ogg") == 0;
+    if (looksOgg) return decodeOgg(path, out, error);
+
     std::ifstream f(path, std::ios::binary);
     if (!f) {
         error = "cannot open " + path;
         return false;
     }
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    return decode(bytes.data(), bytes.size(), out, error);
+    if (decode(bytes.data(), bytes.size(), out, error)) return true;
+    // Unknown extension or a non-RIFF payload: give the ogg decoder a turn.
+    std::string oggError;
+    if (decodeOgg(path, out, oggError)) return true;
+    error += "; " + oggError;
+    return false;
 }
 
 }  // namespace wav

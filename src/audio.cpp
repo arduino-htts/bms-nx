@@ -23,7 +23,7 @@ SDL_AudioDeviceID g_device = 0;
 std::mutex g_mutex;
 Voice g_voices[kMaxVoices];
 std::atomic<uint64_t> g_framesPlayed{0};
-std::atomic<float> g_master{0.8f};
+std::atomic<float> g_master{0.7f};
 std::atomic<int> g_active{0};
 std::atomic<int> g_dropped{0};
 int16_t g_mixBuffer[8192 * 2];
@@ -64,7 +64,9 @@ void callback(void* /*userdata*/, Uint8* stream, int len) {
         const int total = v.sample->frames;
         int produced = 0;
         while (produced < frames && v.pos < static_cast<size_t>(total)) {
-            const float g = v.gain * master;
+            // Keysounds are mastered hot; summing many at unity clips hard and
+            // turns into distortion, which reads as "noisy" rather than loud.
+            const float g = v.gain * master * 0.45f;
             const int32_t l = src[v.pos * 2 + 0];
             const int32_t r = src[v.pos * 2 + 1];
             int32_t mixed = out[produced * 2 + 0] + static_cast<int32_t>(l * g);

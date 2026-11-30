@@ -85,15 +85,15 @@ void testLaneMapping() {
     bms::Chart c = parseOk(text, "lane chart parses");
     bool seenScratch = false, seenKey6 = false, seenKey7 = false, seenLn = false;
     for (const auto& n : c.notes) {
-        if (n.lane == 5) seenScratch = true;
+        if (n.lane == 0 && !n.longNote) seenScratch = true;
         if (n.lane == 6) seenKey6 = true;
         if (n.lane == 7) seenKey7 = true;
-        if (n.longNote && n.lane == 0) seenLn = true;
+        if (n.longNote && n.lane == 1) seenLn = true;
     }
-    check(seenScratch, "channel 16 -> scratch lane 5");
+    check(seenScratch, "channel 16 -> scratch lane 0");
     check(seenKey6, "channel 18 -> lane 6");
     check(seenKey7, "channel 19 -> lane 7");
-    check(seenLn, "channel 51 -> long note on lane 0");
+    check(seenLn, "channel 51 -> long note on lane 1");
 }
 
 void testBgmIsUnscored() {
@@ -278,6 +278,58 @@ void testWavDecode() {
     }
 }
 
+
+// BGA/Layer channels (04, 06, 07, 0A, 0B...) carry #BMP numbers, never keysound
+// ids. A chart full of frame-by-frame BGA must not produce extra notes.
+void testBgaChannelsAreIgnored() {
+    const char* text =
+        "#BPM 120\n"
+        "#WAV01 kick.wav\n"
+        "#BMP01 frame1.png\n"
+        "#BMP02 frame2.png\n"
+        "#00104:0102010201020102\n"  // BGA base, dense
+        "#00106:0201020102010201\n"  // BGA poor
+        "#00107:0102010201020102\n"  // BGA layer
+        "#0010A:0201020102010201\n"  // BGA layer 2
+        "#0010B:0101010101010101\n"
+        "#00111:01\n";               // one real note
+    bms::Chart c = parseOk(text, "bga chart parses");
+    check(c.scoredNoteCount == 1, "BGA channels contribute no scored notes",
+          std::to_string(c.scoredNoteCount));
+    int total = static_cast<int>(c.notes.size());
+    check(total == 1, "BGA channels contribute no events at all", std::to_string(total));
+}
+
+
+// Nested #RANDOM blocks: the old parser reset "active" on every #ENDIF, which
+// pulled in the outer block's later branches and duplicated the chart data.
+void testNestedRandomBlocks() {
+    const char* text =
+        "#BPM 120\n"
+        "#RANDOM 2\n"
+        "#IF 1\n"
+        "  #RANDOM 2\n"
+        "  #IF 1\n"
+        "  #00111:01\n"
+        "  #ENDIF\n"
+        "  #IF 2\n"
+        "  #00112:0101\n"
+        "  #ENDIF\n"
+        "  #ENDRANDOM\n"
+        "  #00113:01\n"
+        "#ENDIF\n"
+        "#IF 2\n"
+        "#00115:01010101\n"
+        "#ENDIF\n"
+        "#ENDRANDOM\n"
+        "#00116:01\n";
+    bms::Chart c = parseOk(text, "nested random parses");
+    // outer #IF 1 -> inner #IF 1 (1 note) + the note after #ENDRANDOM (1 note),
+    // outer #IF 2 skipped, trailing note outside the block (1 note).
+    check(c.scoredNoteCount == 3, "nested #RANDOM keeps only the first branch at each level",
+          std::to_string(c.scoredNoteCount));
+}
+
 }  // namespace
 
 int main() {
@@ -292,6 +344,8 @@ int main() {
     testEncodingConversion();
     testShiftJisFileOnDisk();
     testWavDecode();
+    testBgaChannelsAreIgnored();
+    testNestedRandomBlocks();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

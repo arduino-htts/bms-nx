@@ -212,6 +212,24 @@ bool startPlay(App& app) {
     }
     std::printf("play: %d keysounds loaded, %d missing\n", loaded, missing);
 
+    // Channel census + note stats, written where the SD card can keep it.
+    {
+#ifdef __SWITCH__
+        const char* logPath = "sdmc:/switch/bms-nx/last-chart.txt";
+#else
+        const char* logPath = "last-chart.txt";
+#endif
+        if (FILE* log = std::fopen(logPath, "w")) {
+            std::fprintf(log, "title=%s\n", s.chart.title.c_str());
+            std::fprintf(log, "notes=%d bgm=%d keysounds=%d/%d\n", s.chart.scoredNoteCount,
+                         static_cast<int>(s.chart.notes.size()) - s.chart.scoredNoteCount, loaded,
+                         static_cast<int>(s.chart.wavPaths.size() - 1));
+            for (const auto& kv : s.chart.channelObjectCounts)
+                std::fprintf(log, "channel %s objects=%d\n", kv.first.c_str(), kv.second);
+            std::fclose(log);
+        }
+    }
+
     if (!audio::init()) {
         s.error = "audio device failed to open";
         app.play = std::move(s);
@@ -252,7 +270,7 @@ void renderPlay(App& app) {
     drawRect(app.renderer, fieldLeft - 6, 72, fieldWidth + 12, kPlayfieldHeight + 72, 14, 18, 28);
     for (int lane = 0; lane < kLaneCount; lane++) {
         const int x = fieldLeft + lane * kLaneWidth;
-        if (lane == 5) drawRect(app.renderer, x, 72, kLaneWidth - 2, kJudgeLineY - 72, 24, 22, 44);
+        if (lane == 0) drawRect(app.renderer, x, 72, kLaneWidth - 2, kJudgeLineY - 72, 24, 22, 44);
         else drawRect(app.renderer, x, 72, kLaneWidth - 2, kJudgeLineY - 72, 18, 22, 34);
         if (lane > 0) drawRect(app.renderer, x - 1, 72, 1, kJudgeLineY - 72, 40, 50, 78, 160);
     }
@@ -273,11 +291,11 @@ void renderPlay(App& app) {
             const int y = kJudgeLineY - static_cast<int>(delta * kPixelsPerMs) - 10;
             if (y < 72 || y > kJudgeLineY + 8) continue;
             Uint8 r = 120, g = 200, b = 255;
-            if (lane == 5) {
+            if (lane == 0) {  // scratch
                 r = 255;
                 g = 140;
                 b = 120;
-            } else if (lane == 0 || lane == 6) {
+            } else if (lane == 7) {
                 r = 200;
                 g = 220;
                 b = 255;

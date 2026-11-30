@@ -65,13 +65,15 @@ bool isChartExtension(const std::string& name) {
 int laneForChannel(const std::string& ch) {
     if (ch.size() != 2) return -1;
     if (ch[0] == '1' || ch[0] == '5') {
+        // Layout order is scratch first, then keys 1-7, like LR2/beatoraja:
+        //   16 -> lane 0 (scratch), 11..15 -> 1..5, 18 -> 6, 19 -> 7
         switch (ch[1]) {
-            case '1': return 0;
-            case '2': return 1;
-            case '3': return 2;
-            case '4': return 3;
-            case '5': return 4;
-            case '6': return 5;  // scratch
+            case '6': return 0;  // scratch
+            case '1': return 1;
+            case '2': return 2;
+            case '3': return 3;
+            case '4': return 4;
+            case '5': return 5;
             case '8': return 6;
             case '9': return 7;
             default: return -1;
@@ -103,6 +105,16 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
 
     std::istringstream stream(text);
     std::string raw;
+
+    // #RANDOM / #IF / #ELSEIF / #ELSE / #ENDIF can nest, and the previous
+    // version treated every #ENDIF as "everything is active again". On a chart
+    // with nested blocks that pulls in every branch, which duplicates the BGM
+    // and note data (audibly: the song plays twice, slightly offset).
+    struct CondFrame {
+        bool parentActive = true;
+        bool matched = false;
+    };
+    std::vector<CondFrame> condStack;
     bool activeBranch = true;
 
     while (std::getline(stream, raw)) {
@@ -120,23 +132,52 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
         cmd = upper(body.substr(0, sep));
         if (sep < body.size()) arg = trim(body.substr(sep + 1));
 
-        // ---- conditional blocks: keep the first branch only ----
+        // ---- conditional blocks: keep the first branch only, nesting aware ----
         if (cmd == "RANDOM" || cmd == "SETRANDOM") {
-            activeBranch = true;
+            condStack.push_back(CondFrame{activeBranch, false});
+            activeBranch = false;  // nothing is active until the first #IF
             continue;
         }
         if (cmd.rfind("IF", 0) == 0) {
             // "#IF 1" carries the index in the argument; "#IF1" in the command.
-            int idx = cmd.size() > 2 ? std::atoi(cmd.c_str() + 2) : std::atoi(arg.c_str());
-            activeBranch = (idx == 1);
+            const int idx = cmd.size() > 2 ? std::atoi(cmd.c_str() + 2) : std::atoi(arg.c_str());
+            if (!condStack.empty()) {
+                CondFrame& frame = condStack.back();
+                const bool take = frame.parentActive && !frame.matched && idx == 1;
+                if (take) frame.matched = true;
+                activeBranch = take;
+            } else {
+                activeBranch = (idx == 1);
+            }
             continue;
         }
         if (cmd == "ELSEIF" || cmd == "ELSE") {
-            activeBranch = false;
+            if (!condStack.empty()) {
+                CondFrame& frame = condStack.back();
+                const bool take = frame.parentActive && !frame.matched;
+                if (take) frame.matched = true;
+                activeBranch = take;
+            } else {
+                activeBranch = false;
+            }
             continue;
         }
-        if (cmd == "ENDIF" || cmd == "ENDRANDOM") {
-            activeBranch = true;
+        if (cmd == "ENDIF") {
+            if (!condStack.empty()) {
+                activeBranch = condStack.back().parentActive;
+                condStack.pop_back();
+            } else {
+                activeBranch = true;
+            }
+            continue;
+        }
+        if (cmd == "ENDRANDOM") {
+            if (!condStack.empty()) {
+                activeBranch = condStack.back().parentActive;
+                condStack.pop_back();
+            } else {
+                activeBranch = true;
+            }
             continue;
         }
         if (!activeBranch) continue;
@@ -280,6 +321,16 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
         }
         for (const RawLine& rl : md.channels) {
             std::string ch(rl.channel, 2);
+            {
+                auto it2 = std::find_if(
+                    out.channelObjectCounts.begin(), out.channelObjectCounts.end(),
+                    [&](const std::pair<std::string, int>& e) { return e.first == ch; });
+                const int objects = static_cast<int>(rl.data.size() / 2);
+                if (it2 == out.channelObjectCounts.end())
+                    out.channelObjectCounts.emplace_back(ch, objects);
+                else
+                    it2->second += objects;
+            }
             bool bgm = (ch == "01");
             int lane = laneForChannel(ch);
             bool ln = isLongNoteChannel(ch);
@@ -302,6 +353,28 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
 
     std::stable_sort(out.notes.begin(), out.notes.end(),
                      [](const Note& a, const Note& b) { return a.timeMs < b.timeMs; });
+
+    // A long note is written as two objects on a 5x channel: the head and the
+    // tail. Both carry the same keysound, so playing both makes every LN ring
+    // twice. Keep the head, drop the tail.
+    {
+        bool inLongNote[bms::kLaneCount] = {false};
+        std::vector<Note> kept;
+        kept.reserve(out.notes.size());
+        for (const Note& n : out.notes) {
+            if (n.lane < 0 || n.lane >= bms::kLaneCount || !n.longNote) {
+                kept.push_back(n);
+                continue;
+            }
+            if (!inLongNote[n.lane]) {
+                inLongNote[n.lane] = true;
+                kept.push_back(n);
+            } else {
+                inLongNote[n.lane] = false;
+            }
+        }
+        out.notes.swap(kept);
+    }
     std::sort(out.bpmChanges.begin(), out.bpmChanges.end(),
               [](const BpmChange& a, const BpmChange& b) { return a.timeMs < b.timeMs; });
 
