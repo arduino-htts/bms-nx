@@ -15,12 +15,16 @@ typedef Sint32 SDL_Keycode;
 struct SDL_Window;
 struct SDL_Renderer;
 struct SDL_GameController;
+typedef int SDL_GameControllerButton;
 
 struct SDL_Rect {
     int x, y, w, h;
 };
 
+typedef int SDL_Scancode;
+
 struct SDL_Keysym {
+    SDL_Scancode scancode;
     SDL_Keycode sym;
 };
 
@@ -164,3 +168,7 @@ SDL_AudioDeviceID SDL_OpenAudioDevice(const char* device, int iscapture, const S
                                       SDL_AudioSpec* obtained, int allowed_changes);
 void SDL_CloseAudioDevice(SDL_AudioDeviceID dev);
 void SDL_PauseAudioDevice(SDL_AudioDeviceID dev, int pause_on);
+
+typedef int SDL_ScancodeInt;
+const char* SDL_GetScancodeName(SDL_Scancode scancode);
+const char* SDL_GameControllerGetStringForButton(SDL_GameControllerButton button);

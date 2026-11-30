@@ -18,6 +18,7 @@
 #include "../src/bms.h"
 #include "../src/encoding.h"
 #include "../src/judge.h"
+#include "../src/keymap.h"
 #include "../src/wav.h"
 
 namespace {
@@ -444,6 +445,36 @@ void testJudgementWindows() {
           "only poor breaks the combo");
 }
 
+
+// Bindings must survive a save/load round trip, because that file is the only
+// thing standing between a player and their layout.
+void testKeymapRoundTrip() {
+    keymap::Map map = keymap::defaults();
+    map.key[3] = 42;
+    map.button[3] = 11;
+    map.key[0] = 0;       // unbound
+    map.button[0] = -1;
+
+    const char* path = "keymap_test.txt";
+    std::string err;
+    check(keymap::save(path, map, err), "keymap saves", err);
+
+    keymap::Map loaded;
+    check(keymap::load(path, loaded, err), "keymap loads", err);
+    check(loaded.key[3] == 42 && loaded.button[3] == 11, "custom binding survives");
+    check(loaded.key[0] == 0 && loaded.button[0] == -1, "unbound lane survives");
+    check(keymap::laneForScancode(loaded, 42) == 3, "scancode maps back to lane 3");
+    check(keymap::laneForButton(loaded, 11) == 3, "button maps back to lane 3");
+    check(keymap::laneForScancode(loaded, 9999) == -1, "unknown scancode is unbound");
+
+    // A missing file falls back to defaults instead of failing.
+    keymap::Map fallback;
+    check(!keymap::load("no_such_keymap.txt", fallback, err), "missing keymap reports false");
+    check(fallback.key[1] == keymap::defaults().key[1], "missing keymap keeps defaults");
+
+    std::remove(path);
+}
+
 }  // namespace
 
 int main() {
@@ -464,6 +495,7 @@ int main() {
     testPlayerTwoChannelsPlay();
     testBase36WavIds();
     testJudgementWindows();
+    testKeymapRoundTrip();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

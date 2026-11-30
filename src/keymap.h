@@ -1,0 +1,40 @@
+// User-editable lane bindings.
+//
+// Each lane can carry one keyboard scancode and one controller button. Stored as
+// plain text next to the NRO so a player can edit it on a PC too:
+//
+//   sdmc:/switch/bms-nx/keymap.txt
+//
+//   # lane <n> key <SDL scancode> button <SDL controller button>
+//   lane 0 key 225 button 13
+//
+// Scancodes (not keycodes) are used so the physical key position stays the same
+// on any layout. -1 / 0 mean "not bound".
+#pragma once
+
+#include <string>
+
+namespace keymap {
+
+constexpr int kLanes = 16;
+constexpr int kNoKey = 0;
+constexpr int kNoButton = -1;
+
+struct Map {
+    int key[kLanes];
+    int button[kLanes];
+};
+
+// IIDX-style defaults: Z S X D C F V + Left Shift for the scratch, and a pad
+// layout that spreads the seven keys over the face buttons, shoulders and
+// sticks so a controller is actually playable.
+Map defaults();
+
+bool load(const std::string& path, Map& out, std::string& error);
+bool save(const std::string& path, const Map& map, std::string& error);
+
+// Lane bound to this scancode/button, or -1.
+int laneForScancode(const Map& map, int scancode);
+int laneForButton(const Map& map, int button);
+
+}  // namespace keymap

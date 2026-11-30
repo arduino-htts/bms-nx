@@ -21,6 +21,7 @@
 #include "bms.h"
 #include "font.h"
 #include "judge.h"
+#include "keymap.h"
 #include "wav.h"
 
 namespace {
@@ -40,7 +41,7 @@ const char* kChartsRoot = "sdmc:/switch/bms-nx/BMS";
 const char* kChartsRoot = "BMS";
 #endif
 
-enum class Screen { List, Info, Play };
+enum class Screen { List, Info, Play, Keys };
 
 struct PlaySession {
     bms::Chart chart;
@@ -74,6 +75,11 @@ struct App {
     int lastButton = -1;
 
     Screen screen = Screen::List;
+    keymap::Map keys = keymap::defaults();
+    std::string keymapPath;
+    int keyCursor = 0;      // selected lane in the key config screen
+    int listenLane = -1;    // lane waiting for a key press
+    bool listenButton = false;  // waiting for a controller button instead
     bms::Chart chart;
     std::string infoError;
     PlaySession play;
@@ -148,7 +154,7 @@ void renderList(App& app) {
     std::snprintf(counter, sizeof counter, "%d CHARTS", static_cast<int>(app.entries.size()));
     font::drawTextAligned(app.renderer, kWidth - 24, 36, 1, font::Align::Right, counter, 150, 200, 230);
 
-    drawFooter(app, "UP/DOWN: MOVE   A: OPEN   PLUS: QUIT");
+    drawFooter(app, "UP/DOWN: MOVE   A: OPEN   X: KEY CONFIG   PLUS: QUIT");
 }
 
 void renderInfo(App& app) {
@@ -192,38 +198,65 @@ void renderInfo(App& app) {
     drawFooter(app, "A: PLAY   B: BACK   PLUS: QUIT");
 }
 
+// ------------------------------------------------------------------- key config
+
+std::string keyName(int scancode) {
+    if (scancode == keymap::kNoKey) return "-";
+    const char* n = SDL_GetScancodeName(static_cast<SDL_Scancode>(scancode));
+    return (n && *n) ? std::string(n) : std::string("?");
+}
+
+std::string buttonName(int button) {
+    if (button < 0) return "-";
+    const char* n = SDL_GameControllerGetStringForButton(static_cast<SDL_GameControllerButton>(button));
+    return (n && *n) ? std::string(n) : std::string("?");
+}
+
+void saveKeymap(App& app) {
+    std::string err;
+    if (!keymap::save(app.keymapPath, app.keys, err)) std::printf("keymap: %s\n", err.c_str());
+}
+
+void renderKeys(App& app) {
+    SDL_SetRenderDrawColor(app.renderer, 8, 10, 18, 255);
+    SDL_RenderClear(app.renderer);
+    drawHeader(app, "KEY CONFIG");
+
+    font::drawText(app.renderer, 40, 88, 1, "LANE", 130, 150, 190);
+    font::drawText(app.renderer, 200, 88, 1, "KEYBOARD", 130, 150, 190);
+    font::drawText(app.renderer, 560, 88, 1, "CONTROLLER", 130, 150, 190);
+
+    const int rows = keymap::kLanes;
+    for (int i = 0; i < rows; i++) {
+        const int y = 116 + i * 30;
+        if (i == app.keyCursor) drawRect(app.renderer, 8, y - 4, kWidth - 16, 28, 40, 70, 120, 220);
+        const std::string label =
+            (i == 0) ? "1P SCRATCH" : (i == 8) ? "2P SCRATCH"
+                     : (i < 8) ? ("1P KEY " + std::to_string(i)) : ("2P KEY " + std::to_string(i - 8));
+        font::drawText(app.renderer, 40, y, 1, label, 220, 230, 250);
+        const bool listeningKey = (app.listenLane == i && !app.listenButton);
+        const bool listeningBtn = (app.listenLane == i && app.listenButton);
+        font::drawText(app.renderer, 200, y, 1,
+                       listeningKey ? std::string("<PRESS A KEY>") : keyName(app.keys.key[i]),
+                       listeningKey ? 255 : 200, listeningKey ? 220 : 220,
+                       listeningKey ? 120 : 240);
+        font::drawText(app.renderer, 560, y, 1,
+                       listeningBtn ? std::string("<PRESS A BUTTON>") : buttonName(app.keys.button[i]),
+                       listeningBtn ? 255 : 200, listeningBtn ? 220 : 220,
+                       listeningBtn ? 120 : 240);
+    }
+
+    drawFooter(app, "UP/DOWN: LANE  A: BIND KEY  Y: BIND PAD  X: CLEAR  START: SAVE+EXIT");
+}
+
 // ---------------------------------------------------------------------- play
 
 judge::Windows g_windows;
 
-int laneForKey(SDL_Keycode key) {
-    switch (key) {
-        case SDLK_LSHIFT: return 0;  // scratch
-        case SDLK_z: return 1;
-        case SDLK_s: return 2;
-        case SDLK_x: return 3;
-        case SDLK_d: return 4;
-        case SDLK_c: return 5;
-        case SDLK_f: return 6;
-        case SDLK_v: return 7;
-        default: return -1;
-    }
-}
+int laneForKey(App& app, int scancode) { return keymap::laneForScancode(app.keys, scancode); }
 
-// A pad cannot cover 7 keys + scratch comfortably, but this keeps the game
-// playable without a keyboard.
-int laneForButton(Uint8 button) {
-    switch (button) {
-        case SDL_CONTROLLER_BUTTON_A: return 1;
-        case SDL_CONTROLLER_BUTTON_B: return 2;
-        case SDL_CONTROLLER_BUTTON_X: return 3;
-        case SDL_CONTROLLER_BUTTON_Y: return 4;
-        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return 5;
-        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return 6;
-        case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return 0;  // scratch
-        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return 7;
-        default: return -1;
-    }
+int laneForButton(App& app, Uint8 button) {
+    return keymap::laneForButton(app.keys, static_cast<int>(button));
 }
 
 void stopPlay(App& app) {
@@ -458,7 +491,7 @@ void renderPlay(App& app) {
 
 // -------------------------------------------------------------------- input
 
-void handleKey(App& app, SDL_Keycode key) {
+void handleKey(App& app, SDL_Keycode key, int scancode) {
     if (key == SDLK_ESCAPE) {
         if (app.screen == Screen::Play) stopPlay(app);
         else if (app.screen == Screen::Info) app.screen = Screen::List;
@@ -467,7 +500,18 @@ void handleKey(App& app, SDL_Keycode key) {
     }
     if (app.screen == Screen::Play) {
         if (key == SDLK_TAB) app.play.autoplay = !app.play.autoplay;
-        else pressLane(app, laneForKey(key));
+        else pressLane(app, laneForKey(app, scancode));
+        return;
+    }
+    if (app.screen == Screen::Keys) {
+        if (app.listenLane >= 0 && !app.listenButton) {
+            app.keys.key[app.listenLane] = scancode;
+            app.listenLane = -1;
+            saveKeymap(app);
+            return;
+        }
+        if (key == SDLK_UP) app.keyCursor = (app.keyCursor + keymap::kLanes - 1) % keymap::kLanes;
+        else if (key == SDLK_DOWN) app.keyCursor = (app.keyCursor + 1) % keymap::kLanes;
         return;
     }
     if (app.screen == Screen::Info) {
@@ -501,7 +545,36 @@ void handlePadButton(App& app, Uint8 button) {
             app.play.autoplay = !app.play.autoplay;
             return;
         }
-        pressLane(app, laneForButton(button));
+        pressLane(app, laneForButton(app, button));
+        return;
+    }
+    if (app.screen == Screen::Keys) {
+        if (app.listenLane >= 0 && app.listenButton) {
+            app.keys.button[app.listenLane] = static_cast<int>(button);
+            app.listenLane = -1;
+            saveKeymap(app);
+            return;
+        }
+        if (button == SDL_CONTROLLER_BUTTON_START) {
+            saveKeymap(app);
+            app.screen = Screen::List;
+            return;
+        }
+        if (button == SDL_CONTROLLER_BUTTON_DPAD_UP)
+            app.keyCursor = (app.keyCursor + keymap::kLanes - 1) % keymap::kLanes;
+        else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN)
+            app.keyCursor = (app.keyCursor + 1) % keymap::kLanes;
+        else if (button == SDL_CONTROLLER_BUTTON_A) {
+            app.listenLane = app.keyCursor;
+            app.listenButton = false;
+        } else if (button == SDL_CONTROLLER_BUTTON_Y) {
+            app.listenLane = app.keyCursor;
+            app.listenButton = true;
+        } else if (button == SDL_CONTROLLER_BUTTON_X) {
+            app.keys.key[app.keyCursor] = keymap::kNoKey;
+            app.keys.button[app.keyCursor] = keymap::kNoButton;
+            saveKeymap(app);
+        }
         return;
     }
     if (app.screen == Screen::Info) {
@@ -516,6 +589,8 @@ void handlePadButton(App& app, Uint8 button) {
     } else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
         if (!app.entries.empty())
             app.cursor = (app.cursor + 1) % static_cast<int>(app.entries.size());
+    } else if (button == SDL_CONTROLLER_BUTTON_X) {
+        app.screen = Screen::Keys;
     } else if (button == SDL_CONTROLLER_BUTTON_A || button == SDL_CONTROLLER_BUTTON_B) {
         // A opens the chart; B is accepted too because the label hint may not
         // apply on every SDL build.
@@ -557,6 +632,16 @@ bool init(App& app, const std::string& root) {
         }
     }
 
+#ifdef __SWITCH__
+    app.keymapPath = "sdmc:/switch/bms-nx/keymap.txt";
+#else
+    app.keymapPath = "keymap.txt";
+#endif
+    {
+        std::string err;
+        keymap::load(app.keymapPath, app.keys, err);
+    }
+
     bms::scanFolder(root, app.entries, 3);
     std::printf("bms-nx: %d charts under %s\n", static_cast<int>(app.entries.size()), root.c_str());
     return true;
@@ -577,7 +662,7 @@ int main(int argc, char** argv) {
                     app.running = false;
                     break;
                 case SDL_KEYDOWN:
-                    handleKey(app, event.key.keysym.sym);
+                    handleKey(app, event.key.keysym.sym, event.key.keysym.scancode);
                     break;
                 case SDL_CONTROLLERBUTTONDOWN:
                     handlePadButton(app, event.cbutton.button);
@@ -606,6 +691,9 @@ int main(int argc, char** argv) {
             case Screen::Play:
                 updatePlay(app);
                 renderPlay(app);
+                break;
+            case Screen::Keys:
+                renderKeys(app);
                 break;
         }
         SDL_RenderPresent(app.renderer);

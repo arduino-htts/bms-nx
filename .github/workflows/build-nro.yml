@@ -28,7 +28,7 @@ jobs:
         run: |
           gcc -O2 -c vendor/stb_vorbis.c -o stb_vorbis.o
           g++ -std=c++17 -O1 -Wall -Wextra -Werror \
-            src/bms.cpp src/encoding.cpp src/wav.cpp tests/parser_tests.cpp stb_vorbis.o -o parser_tests
+            src/bms.cpp src/encoding.cpp src/wav.cpp src/keymap.cpp tests/parser_tests.cpp stb_vorbis.o -o parser_tests
           ./parser_tests
 
       - name: SDL syntax check (no SDL needed)
