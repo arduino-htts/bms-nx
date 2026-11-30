@@ -384,41 +384,16 @@ void renderKeys(App& app) {
     drawFooter(app, "A: KEY  Y: PAD  RB: STICK  LB: LAYOUT  B: ORDER  X: CLEAR  START: SAVE");
 }
 
-// Vertical gradient: opaque at one end, transparent at the other.
-void fadeBand(SDL_Renderer* renderer, int x, int y, int w, int h, Uint8 alpha, bool fromTop) {
-    constexpr int kSteps = 24;
-    for (int i = 0; i < kSteps; i++) {
-        const double t = static_cast<double>(i) / static_cast<double>(kSteps - 1);
-        const Uint8 a = static_cast<Uint8>(alpha * (fromTop ? (1.0 - t) : t));
-        const int sy = y + h * i / kSteps;
-        const int sh = h / kSteps + 1;
-        drawRect(renderer, x, sy, w, sh, 0, 0, 0, a);
-    }
-}
-
-// Horizontal gradient, used to melt the song banner into the screen edge.
-void fadeBandH(SDL_Renderer* renderer, int x, int y, int w, int h, Uint8 alpha, bool fromLeft) {
-    constexpr int kSteps = 32;
-    for (int i = 0; i < kSteps; i++) {
-        const double t = static_cast<double>(i) / static_cast<double>(kSteps - 1);
-        const Uint8 a = static_cast<Uint8>(alpha * (fromLeft ? (1.0 - t) : t));
-        const int sx = x + w * i / kSteps;
-        const int sw = w / kSteps + 1;
-        drawRect(renderer, sx, y, sw, h, 0, 0, 0, a);
-    }
-}
-
-// Loads the jacket of whichever song is highlighted. Parsing one chart is cheap
-// and only happens when the selection actually moves.
+// Loads the jacket of whichever song is highlighted; parses one chart and only
+// when the selection actually moves.
 void updateListArtwork(App& app) {
     const bms::Song* song = currentSong(app);
     std::string wanted;
     if (song && !song->charts.empty()) {
         std::string err;
         bms::Chart probe;
-        if (bms::parseFile(song->charts.front().path, probe, err) && !probe.stageFile.empty()) {
+        if (bms::parseFile(song->charts.front().path, probe, err) && !probe.stageFile.empty())
             wanted = bms::resolveKeysound(probe, probe.stageFile);
-        }
     }
     if (wanted == app.jacketPath) return;
 
@@ -434,18 +409,17 @@ void renderList(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
     SDL_RenderClear(app.renderer);
 
-    // 1. static skin backdrop.
+    // 1. static skin backdrop, or the clip when the skin has none.
     if (app.skin.loaded && app.skin.defBg)
         skin::draw(app.renderer, app.skin.defBg, skin::Rect{0, 0, kWidth, kHeight});
     else
         bga::drawCover(app.menuBga, 0, 0, kWidth, kHeight);
 
-    // 2. stagefile of the highlighted song, faded at the top and bottom edges.
-    if (app.jacket) {
-        skin::draw(app.renderer, app.jacket, skin::Rect{0, 0, kWidth, kHeight}, 255, 255, 255, 220);
-        fadeBand(app.renderer, 0, 0, kWidth, 180, 235, true);
-        fadeBand(app.renderer, 0, kHeight - 180, kWidth, 180, 235, false);
-    }
+    // 2. the highlighted song's jacket, full screen. The gradient bands that used
+    // to soften its edges cost dozens of blended fills per frame and made this
+    // screen noticeably choppier than the detail screen.
+    if (app.jacket)
+        skin::draw(app.renderer, app.jacket, skin::Rect{0, 0, kWidth, kHeight});
 
     // 3. list panel artwork.
     if (app.skin.loaded && app.skin.selectSong)
@@ -467,18 +441,6 @@ void renderList(App& app) {
         const bms::Song& song = app.songs[static_cast<size_t>(i)];
         if (i == app.songCursor) continue;  // the selected row is the banner block
         font::drawText(app.renderer, kListX, y, 1, fitText(song.title, 1, 470), 225, 230, 240);
-    }
-
-    // 5. banner for the selected song: its jacket, right aligned, fading left.
-    if (app.jacket) {
-        const int bannerH = 96;
-        const int bannerW = 500;
-        const int bx = kWidth - bannerW;
-        const int by = kCenterY - bannerH / 2 + 12;
-        SDL_SetTextureBlendMode(app.jacket, SDL_BLENDMODE_BLEND);
-        skin::draw(app.renderer, app.jacket, skin::Rect{bx, by, bannerW, bannerH}, 255, 255, 255,
-                   120);
-        fadeBandH(app.renderer, bx, by, 180, bannerH, 200, true);
     }
 
     const bms::Song* song = currentSong(app);
