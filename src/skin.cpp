@@ -280,6 +280,30 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
         }
     }
     out.resultBg = loadNamed("textures.result_bg");
+    out.resultClear = loadNamed("textures.result_clear");
+    out.resultFail = loadNamed("textures.result_fail");
+    out.resultRank = loadNamed("textures.result_rank");
+    if (!out.resultClear) {
+        const std::string guess = dir + "/result_clear.png";
+        if (FILE* f = std::fopen(guess.c_str(), "rb")) {
+            std::fclose(f);
+            out.resultClear = loadTexture(renderer, guess);
+        }
+    }
+    if (!out.resultFail) {
+        const std::string guess = dir + "/result_fail.png";
+        if (FILE* f = std::fopen(guess.c_str(), "rb")) {
+            std::fclose(f);
+            out.resultFail = loadTexture(renderer, guess);
+        }
+    }
+    if (!out.resultRank) {
+        const std::string guess = dir + "/result_rank.png";
+        if (FILE* f = std::fopen(guess.c_str(), "rb")) {
+            std::fclose(f);
+            out.resultRank = loadTexture(renderer, guess);
+        }
+    }
     if (!out.resultBg) out.resultBg = out.menuBg;
     out.glow = loadNamed("textures.note_glow");
     out.explosion = loadNamed("textures.explosion");
@@ -395,6 +419,9 @@ void unload(Skin& s) {
     drop(s.selectFrame);
     drop(s.decide);
     drop(s.resultBg);
+    drop(s.resultClear);
+    drop(s.resultFail);
+    drop(s.resultRank);
     for (int i = 0; i < 8; i++) {
         drop(s.lane[i]);
         drop(s.note[i]);
@@ -418,6 +445,23 @@ int fieldLeft(const Skin& skin, int laneBase) {
         case 2: return 1280 - width - 8;
         default: return (1280 - width) / 2;
     }
+}
+
+// Measured column ranges of AAA, AA, A, B, C, D, E, F in result_rank.png.
+constexpr float kRankBounds[8][2] = {
+    {0.0000f, 0.1214f}, {0.1415f, 0.2434f}, {0.2912f, 0.3528f}, {0.4302f, 0.4774f},
+    {0.5553f, 0.6138f}, {0.6893f, 0.7465f}, {0.8226f, 0.8673f}, {0.9572f, 1.0000f},
+};
+
+void drawRank(SDL_Renderer* r, SDL_Texture* sheet, int index, Rect dst) {
+    if (!r || !sheet || index < 0 || index > 7) return;
+    int tw = 0, th = 0;
+    SDL_QueryTexture(sheet, nullptr, nullptr, &tw, &th);
+    if (tw <= 0 || th <= 0) return;
+    SDL_Rect src{static_cast<int>(kRankBounds[index][0] * tw), 0,
+                 static_cast<int>((kRankBounds[index][1] - kRankBounds[index][0]) * tw), th};
+    SDL_Rect out{dst.x, dst.y, dst.w, dst.h};
+    SDL_RenderCopy(r, sheet, &src, &out);
 }
 
 void draw(SDL_Renderer* r, SDL_Texture* tex, Rect dst, unsigned char cr, unsigned char cg,

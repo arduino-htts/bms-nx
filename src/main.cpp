@@ -196,6 +196,10 @@ struct App {
         int maxCombo = 0;
         double accuracy = 0.0;
         bool failed = false;
+        std::string artist;
+        std::string diffName;
+        int level = 0;
+        int difficulty = 0;
     } result;
     PlaySession play;
 
@@ -685,41 +689,76 @@ void renderInfo(App& app) {
                            ": PLAY   " + padName(g_menu.back) + ": BACK");
 }
 
+// AAA..F, using the usual LR2 cut-offs on the EX percentage.
+int rankFor(double accuracy) {
+    if (accuracy >= 88.89) return 0;  // AAA
+    if (accuracy >= 77.78) return 1;  // AA
+    if (accuracy >= 66.67) return 2;  // A
+    if (accuracy >= 55.56) return 3;  // B
+    if (accuracy >= 44.44) return 4;  // C
+    if (accuracy >= 33.33) return 5;  // D
+    if (accuracy >= 22.22) return 6;  // E
+    return 7;                         // F
+}
+
 void renderResult(App& app) {
-    SDL_SetRenderDrawColor(app.renderer, 8, 10, 18, 255);
+    SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
     SDL_RenderClear(app.renderer);
-    drawMenuBackground(app, app.skin.resultBg, 170);
-    drawHeader(app, app.result.failed ? "FAILED" : "RESULT");
 
-    font::drawText(app.renderer, 60, 120, 2, fitText(app.result.title, 2, kWidth - 120), 235, 240,
-                   255);
-
-    int y = 220;
-    auto row = [&](const std::string& label, const std::string& value, Uint8 r, Uint8 g, Uint8 b) {
-        font::drawText(app.renderer, 60, y, 1, label, 130, 150, 190);
-        font::drawText(app.renderer, 320, y, 2, value, r, g, b);
-        y += 52;
-    };
-
-    char buf[64];
-    std::snprintf(buf, sizeof buf, "%d", app.result.exScore);
-    row("EX SCORE", buf, 120, 200, 255);
-    std::snprintf(buf, sizeof buf, "%.2f%%", app.result.accuracy);
-    row("ACCURACY", buf, 200, 230, 255);
-    std::snprintf(buf, sizeof buf, "%d", app.result.maxCombo);
-    row("MAX COMBO", buf, 255, 235, 160);
-
-    const char* names[5] = {"PGREAT", "GREAT", "GOOD", "BAD", "POOR"};
-    const Uint8 colors[5][3] = {{120, 220, 255}, {150, 255, 170}, {255, 230, 140}, {255, 160, 120},
-                                {255, 120, 120}};
-    for (int i = 0; i < 5; i++) {
-        std::snprintf(buf, sizeof buf, "%d", app.result.counts[i]);
-        font::drawText(app.renderer, 700, 220 + i * 40, 1, names[i], 130, 150, 190);
-        font::drawText(app.renderer, 860, 216 + i * 40, 1, buf, colors[i][0], colors[i][1],
-                       colors[i][2]);
+    const skin::Skin& sk = app.skin;
+    SDL_Texture* backdrop = app.result.failed ? sk.resultFail : sk.resultClear;
+    if (sk.loaded && backdrop) {
+        skin::draw(app.renderer, backdrop, skin::Rect{0, 0, kWidth, kHeight});
+    } else if (sk.loaded && sk.resultBg) {
+        skin::draw(app.renderer, sk.resultBg, skin::Rect{0, 0, kWidth, kHeight});
     }
 
-    drawFooter(app, padName(g_menu.confirm) + "/" + padName(g_menu.back) + ": BACK TO LIST");
+    // Song name, then [DIFFICULTY] - ARTIST.
+    font::drawText(app.renderer, 30, 232, 2, fitText(app.result.title, 2, kWidth - 80), 240, 245,
+                   255);
+    std::string sub;
+    if (!app.result.diffName.empty()) sub += "[" + app.result.diffName + "]";
+    if (!app.result.artist.empty()) sub += (sub.empty() ? "" : " - ") + app.result.artist;
+    if (!sub.empty()) font::drawText(app.renderer, 30, 300, 1, fitText(sub, 1, kWidth - 80), 235,
+                                     240, 255);
+
+    // Per-judgement counts, coloured like the artwork.
+    static const char* kLabels[5] = {"P-GREAT", "GREAT", "GOOD", "BAD", "POOR"};
+    static const Uint8 kColors[5][3] = {{80, 220, 255}, {255, 210, 70}, {255, 170, 60},
+                                        {255, 110, 60}, {255, 110, 190}};
+    int y = 352;
+    for (int i = 0; i < 5; i++) {
+        font::drawText(app.renderer, 30, y, 2, kLabels[i], kColors[i][0], kColors[i][1],
+                       kColors[i][2]);
+        font::drawText(app.renderer, 268, y + 6, 1, ":", 190, 200, 215);
+        char buf[24];
+        std::snprintf(buf, sizeof buf, "%d", app.result.counts[i]);
+        font::drawText(app.renderer, 300, y + 4, 2, buf, 240, 245, 255);
+        y += 48;
+    }
+
+    // Rank glyph bottom right.
+    if (sk.loaded && sk.resultRank) {
+        const int rank = rankFor(app.result.accuracy);
+        constexpr float kRankAspect[8] = {0.1214f, 0.1019f, 0.0616f, 0.0472f,
+                                          0.0585f, 0.0572f, 0.0447f, 0.0428f};
+        const int h = 170;
+        const int w = static_cast<int>(h * kRankAspect[rank]);
+        skin::drawRank(app.renderer, sk.resultRank, rank, skin::Rect{kWidth - w - 40, 430, w, h});
+    }
+
+    // JUDGE DETAIL strip and the score.
+    font::drawText(app.renderer, 22, 622, 1, "JUDGE DETAIL", 90, 200, 255);
+    char score[64];
+    std::snprintf(score, sizeof score, "SCORE: %d", app.result.exScore * 1000 /
+                                                        (app.result.counts[0] + app.result.counts[1] +
+                                                         app.result.counts[2] +
+                                                         app.result.counts[3] +
+                                                         app.result.counts[4] + 1));
+    font::drawText(app.renderer, 30, 652, 2, score, 240, 245, 255);
+
+    if (!sk.loaded || !sk.selectFrame)
+        drawFooter(app, padName(g_menu.confirm) + "/" + padName(g_menu.back) + ": BACK TO LIST");
 }
 
 // ---------------------------------------------------------------------- play
@@ -971,6 +1010,10 @@ void finishPlay(App& app) {
     const int total = p.chart.scoredNoteCount > 0 ? p.chart.scoredNoteCount : 1;
 
     app.result.title = p.chart.title;
+    app.result.artist = p.chart.artist;
+    app.result.difficulty = p.chart.difficulty;
+    app.result.level = p.chart.playLevel;
+    app.result.diffName = difficultyName(p.chart.difficulty);
     app.result.exScore = p.exScore;
     for (int i = 0; i < 5; i++) app.result.counts[i] = p.counts[i];
     app.result.maxCombo = p.maxCombo;
@@ -1747,7 +1790,7 @@ bool init(App& app, const std::string& root) {
         // on the first run: otherwise a fixed asset (say a transparent explosion
         // sheet) never reaches an SD card that already has the old copy.
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-        const char* kSkinVersion = "8";
+        const char* kSkinVersion = "9";
         bool needsCopy = false;
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);

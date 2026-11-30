@@ -84,6 +84,9 @@ struct Skin {
     SDL_Texture* selectFrame = nullptr;  // full screen frame drawn on top
     SDL_Texture* decide = nullptr;       // "decide" prompt on the detail screen
     SDL_Texture* resultBg = nullptr;
+    SDL_Texture* resultClear = nullptr;  // full screen "stage clear" art
+    SDL_Texture* resultFail = nullptr;   // full screen "failed" art
+    SDL_Texture* resultRank = nullptr;   // AAA..F glyph strip
     SDL_Texture* lane[8] = {nullptr};
     SDL_Texture* note[8] = {nullptr};
     // Covers the area the active layout does not use (e.g. the two missing key
@@ -110,6 +113,10 @@ struct Skin {
 // ini is missing; `out.loaded` reflects whether anything usable was found.
 bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string& error);
 void unload(Skin& skin);
+
+// Rank glyphs are packed with uneven spacing, so the strip is addressed by
+// measured fractions rather than equal slices. 0 = AAA ... 7 = F.
+void drawRank(SDL_Renderer* renderer, SDL_Texture* sheet, int index, Rect dst);
 
 // Loads a PNG outside the skin layout (song jackets, banners).
 SDL_Texture* loadImage(SDL_Renderer* renderer, const std::string& path);
