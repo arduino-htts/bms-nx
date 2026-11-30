@@ -36,6 +36,13 @@ struct Skin {
     int comboX = 24;
     int comboY = 150;
 
+    // Judgement presentation:
+    //   0 = EZ2 style  - judge text on the lanes just above the judge line and a
+    //                    combo near the top of the playfield, both bouncing.
+    //   1 = IIDX style - fixed judge text with the combo to its right, colours
+    //                    flash on change and a perfect flashes through hues.
+    int judgeStyle = 1;
+
     // Textures (nullptr = not provided)
     SDL_Texture* panel = nullptr;
     SDL_Texture* lane[8] = {nullptr};

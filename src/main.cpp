@@ -9,6 +9,8 @@
 #include <SDL2/SDL.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <fstream>
 
@@ -510,6 +512,146 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     }
 }
 
+// Hue (0-360) to RGB, used for the IIDX-style perfect flash.
+void hueToRgb(double hue, Uint8& r, Uint8& g, Uint8& b) {
+    const double h = std::fmod(hue, 360.0) / 60.0;
+    const int i = static_cast<int>(h) % 6;
+    const double f = h - std::floor(h);
+    const double q = 1.0 - f;
+    double rr = 1, gg = 1, bb = 1;
+    switch (i) {
+        case 0: rr = 1; gg = f; bb = 0; break;
+        case 1: rr = q; gg = 1; bb = 0; break;
+        case 2: rr = 0; gg = 1; bb = f; break;
+        case 3: rr = 0; gg = q; bb = 1; break;
+        case 4: rr = f; gg = 0; bb = 1; break;
+        default: rr = 1; gg = 0; bb = q; break;
+    }
+    r = static_cast<Uint8>(rr * 255);
+    g = static_cast<Uint8>(gg * 255);
+    b = static_cast<Uint8>(bb * 255);
+}
+
+int judgeFrameOf(const std::string& name) {
+    if (name == "GREAT") return 1;
+    if (name == "GOOD") return 2;
+    if (name == "BAD") return 3;
+    if (name == "POOR") return 4;
+    return 0;  // PGREAT
+}
+
+// Draws the judgement text and combo according to the skin's judge_style.
+int fieldLeftOf(App& app) {
+    if (app.skin.loaded) return skin::fieldLeft(app.skin, 0);
+    if (app.fieldPos == 0) return kFieldMargin;
+    if (app.fieldPos == 2) return kWidth - kFieldWidth - kFieldMargin;
+    return (kWidth - kFieldWidth) / 2;
+}
+
+int fieldWidthOf(App& app) {
+    return app.skin.loaded ? (app.skin.scratchWidth + 7 * app.skin.laneWidth) : kFieldWidth;
+}
+
+void drawJudgeAndCombo(App& app, int fieldLeft, int fieldWidth) {
+    PlaySession& p = app.play;
+    const skin::Skin& sk = app.skin;
+    const int judgeY = sk.loaded ? sk.judgeY : kJudgeLineY;
+    const double since = p.nowMs - p.lastJudgeMs;
+    const bool visible = !p.lastJudge.empty() && since < 600.0;
+    const double fade = visible ? (1.0 - since / 600.0) : 0.0;
+
+    // EZ2 bounces on every judgement, IIDX does not.
+    double bounce = 0.0;
+    if (sk.judgeStyle == 0 && since >= 0.0 && since < 260.0) bounce = std::exp(-since / 70.0);
+
+    Uint8 jr = 150, jg = 220, jb = 255;
+    if (p.lastJudge == "GREAT") {
+        jr = 180;
+        jg = 255;
+        jb = 180;
+    } else if (p.lastJudge == "GOOD") {
+        jr = 255;
+        jg = 230;
+        jb = 150;
+    } else if (p.lastJudge == "BAD" || p.lastJudge == "POOR") {
+        jr = 255;
+        jg = 130;
+        jb = 130;
+    }
+
+    if (sk.judgeStyle == 1) {
+        // IIDX: colour flashes on change; a perfect cycles through hues.
+        if (p.lastJudge == "PGREAT" && p.nowMs - p.lastJudgeMs < 900.0) {
+            hueToRgb(p.nowMs * 0.4, jr, jg, jb);
+        } else if (since >= 0.0 && since < 160.0) {
+            const double k = 1.0 - since / 160.0;
+            jr = static_cast<Uint8>(jr + (255 - jr) * k);
+            jg = static_cast<Uint8>(jg + (255 - jg) * k);
+            jb = static_cast<Uint8>(jb + (255 - jb) * k);
+        }
+    }
+
+    const int textY = (sk.judgeStyle == 0) ? (judgeY - 96) : sk.judgeTextY;
+    const int baseW = 240, baseH = 64;
+    const double scale = 1.0 + 0.30 * bounce;
+    const int w = static_cast<int>(baseW * scale);
+    const int h = static_cast<int>(baseH * scale);
+    const int centerX = fieldLeft + fieldWidth / 2;
+    const int jy = textY - static_cast<int>(14.0 * bounce);
+
+    if (visible) {
+        const Uint8 alpha = static_cast<Uint8>(255.0 * std::min(1.0, fade * 2.0));
+        if (sk.loaded && sk.judge) {
+            skin::drawFrame(app.renderer, sk.judge, judgeFrameOf(p.lastJudge), sk.judgeFrames,
+                            skin::Rect{centerX - w / 2, jy, w, h}, 255, 255, 255, alpha);
+        } else {
+            font::drawTextAligned(app.renderer, centerX, jy + 16, 2, font::Align::Center,
+                                  p.lastJudge, jr, jg, jb);
+        }
+    }
+
+    if (p.combo <= 0) return;
+    char text[32];
+    std::snprintf(text, sizeof text, "%d", p.combo);
+
+    if (sk.judgeStyle == 0) {
+        // EZ2: combo near the top of the playfield, bouncing with the judgement.
+        const int cw = 36, ch = 56;
+        const double cs = 1.0 + 0.30 * bounce;
+        int x = centerX - (cw * static_cast<int>(std::strlen(text))) / 2;
+        const int y = sk.laneY + 24 - static_cast<int>(12.0 * bounce);
+        for (const char* c = text; *c; c++) {
+            const int d = *c - '0';
+            if (d < 0 || d > 9) continue;
+            if (sk.loaded && sk.combo) {
+                skin::drawFrame(app.renderer, sk.combo, d, sk.comboFrames,
+                                skin::Rect{x, y, static_cast<int>(cw * cs),
+                                           static_cast<int>(ch * cs)});
+            } else {
+                font::drawText(app.renderer, x, y, 3, std::string(1, *c), 255, 235, 140);
+            }
+            x += static_cast<int>(cw * cs);
+        }
+        return;
+    }
+
+    // IIDX: combo sits to the right of the judgement text, no bounce.
+    const int cw = 36, ch = 56;
+    const int x = centerX + w / 2 + 12;
+    const int y = textY + (baseH - ch) / 2;
+    for (const char* c = text; *c; c++) {
+        const int d = *c - '0';
+        if (d < 0 || d > 9) continue;
+        const int dx = x + (c - text) * cw;
+        if (sk.loaded && sk.combo) {
+            skin::drawFrame(app.renderer, sk.combo, d, sk.comboFrames,
+                            skin::Rect{dx, y, cw, ch}, 255, 255, 255, 255);
+        } else {
+            font::drawText(app.renderer, dx, y, 2, std::string(1, *c), 255, 235, 140);
+        }
+    }
+}
+
 void renderPlay(App& app) {
     PlaySession& p = app.play;
     SDL_SetRenderDrawColor(app.renderer, 6, 8, 14, 255);
@@ -563,36 +705,7 @@ void renderPlay(App& app) {
             font::drawText(app.renderer, 24, 210, 1, "COMBO", 200, 180, 120);
         }
     }
-    const bool judgeVisible = !p.lastJudge.empty() && p.nowMs - p.lastJudgeMs < 600.0;
-    if (judgeVisible && app.skin.loaded && app.skin.judge) {
-        int frame = 0;
-        if (p.lastJudge == "GREAT") frame = 1;
-        else if (p.lastJudge == "GOOD") frame = 2;
-        else if (p.lastJudge == "BAD") frame = 3;
-        else if (p.lastJudge == "POOR") frame = 4;
-        const int w = 240, h = 64;
-        const int y = app.skin.judgeTextY;
-        skin::drawFrame(app.renderer, app.skin.judge, frame, app.skin.judgeFrames,
-                        skin::Rect{(kWidth - w) / 2, y, w, h}, 255, 255, 255,
-                        static_cast<Uint8>(255.0 * (1.0 - (p.nowMs - p.lastJudgeMs) / 600.0)));
-    }
-    if (judgeVisible && !(app.skin.loaded && app.skin.judge)) {
-        Uint8 r = 150, g = 220, b = 255;
-        if (p.lastJudge == "GREAT") {
-            r = 180;
-            g = 255;
-            b = 180;
-        } else if (p.lastJudge == "GOOD") {
-            r = 255;
-            g = 230;
-            b = 150;
-        } else if (p.lastJudge == "BAD" || p.lastJudge == "POOR") {
-            r = 255;
-            g = 130;
-            b = 130;
-        }
-        font::drawText(app.renderer, 24, 250, 2, p.lastJudge, r, g, b);
-    }
+    drawJudgeAndCombo(app, fieldLeftOf(app), fieldWidthOf(app));
 
     char hud[256];
     std::snprintf(hud, sizeof hud,

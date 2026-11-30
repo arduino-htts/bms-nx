@@ -139,6 +139,11 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     out.judgeY = asInt(ini, "layout.judge_y", out.judgeY);
     out.judgeTextY = asInt(ini, "layout.judge_text_y", out.judgeTextY);
     out.comboX = asInt(ini, "layout.combo_x", out.comboX);
+    {
+        const std::string style = asString(ini, "layout.judge_style");
+        if (style == "ez2") out.judgeStyle = 0;
+        else if (style == "iidx") out.judgeStyle = 1;
+    }
     out.comboY = asInt(ini, "layout.combo_y", out.comboY);
     parseRect(ini, "layout.panel_rect", out.panelRect);
     out.explosionFrames = asInt(ini, "textures.explosion_frames", out.explosionFrames);

@@ -76,6 +76,7 @@ def main():
     judge_text_y = get_int(cfg, "layout", "judge_text_y", 300)
     combo_x = get_int(cfg, "layout", "combo_x", 24)
     combo_y = get_int(cfg, "layout", "combo_y", 600)
+    judge_style = get(cfg, "layout", "judge_style", "iidx")
     playfield = get(cfg, "layout", "playfield", "center")
 
     field_w = scratch_w + 7 * lane_w
@@ -130,26 +131,38 @@ def main():
             scaled = note.resize((w, h), Image.LANCZOS)
             canvas.alpha_composite(scaled, (nx, y))
 
+    center_x = left + field_w // 2
     judge = open_png(args.skin / "judge.png")
+    judge_w = 240
     if judge and args.judge >= 0:
         frames = get_int(cfg, "textures", "judge_frames", 5)
         fw = judge.width // frames
         frame = judge.crop((args.judge * fw, 0, (args.judge + 1) * fw, judge.height))
-        frame = frame.resize((240, 64), Image.LANCZOS)
-        canvas.alpha_composite(frame, ((SCREEN[0] - 240) // 2, judge_text_y))
+        frame = frame.resize((judge_w, 64), Image.LANCZOS)
+        jy = (judge_y - 96) if judge_style == "ez2" else judge_text_y
+        canvas.alpha_composite(frame, (center_x - judge_w // 2, jy))
 
     combo = open_png(args.skin / "combo.png")
     if combo:
         frames = get_int(cfg, "textures", "combo_frames", 10)
         fw = combo.width // frames
-        x = combo_x
+        if judge_style == "ez2":
+            # On the lanes near the top of the playfield, centred.
+            cx = center_x - (36 * 3) // 2
+            cy = lane_y + 24
+        else:
+            # To the right of the judgement text.
+            cx = center_x + judge_w // 2 + 12
+            cy = judge_text_y + 4
+        x = cx
         for digit in [1, 2, 3]:
             cell = combo.crop((digit * fw, 0, (digit + 1) * fw, combo.height)).resize((36, 56),
                                                                                     Image.LANCZOS)
-            canvas.alpha_composite(cell, (x, combo_y))
+            canvas.alpha_composite(cell, (x, cy))
             x += 36
 
-    d.text((24, judge_y + 18), "PREVIEW  " + str(args.skin), fill=(150, 200, 230, 255))
+    d.text((24, judge_y + 18), "PREVIEW  " + str(args.skin) + "   style=" + judge_style,
+           fill=(150, 200, 230, 255))
     canvas.convert("RGB").save(args.out)
     print("wrote", args.out, canvas.size)
 

@@ -106,6 +106,26 @@ judge_frames = 5
 
 显示位置：以判定线为中心，`judge_y - 260` 附近，居中或按 `[layout]` 的 `judge_text_y` 覆盖。
 
+### 判定风格 `judge_style`
+
+```ini
+[layout]
+judge_style = iidx   ; 或 ez2
+```
+
+**`ez2`**（EZ2DJ / EZ2AC 风格）
+
+- 判定字画在**轨道上、判定线上方一点**（`judge_y - 96`）；
+- combo 画在**轨道内靠近顶部**（`lane_y + 24`），居中；
+- 两者每次判定都会**缩放跳动**（约 260 ms 内从 1.3 倍回落到 1.0）。
+
+**`iidx`**（beatmania IIDX 风格）
+
+- 判定字**固定位置**（`judge_text_y`），不跳动；
+- combo 固定在**判定字右侧**；
+- 每次判定**颜色闪白**（160 ms 内从白色回落到本色）；
+- 打出 PGREAT 时判定字**彩虹循环**（约 900 ms）。
+
 ### 8. Combo 数字 `combo.png`
 **10 个数字横向排列**（0–9），每个宽度 = 图片宽 / 10。
 
