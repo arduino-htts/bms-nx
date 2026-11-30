@@ -47,6 +47,14 @@ struct Chart {
 
     std::vector<Note> notes;             // sorted by timeMs
     std::vector<BpmChange> bpmChanges;   // sorted by timeMs, includes the initial one
+
+    // Scroll speed multipliers (channel SC with #SCROLLxx, channel SP with
+    // #SPEEDxx). They change how fast notes travel, never the timing.
+    struct ScrollChange {
+        double timeMs = 0.0;
+        double factor = 1.0;
+    };
+    std::vector<ScrollChange> scrollChanges;  // sorted by timeMs
     std::vector<std::string> wavPaths;   // index 0 unused, 1-based like #WAVxx
 
     // BGA: #BMPxx definitions plus the channel 04 events that select them.

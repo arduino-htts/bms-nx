@@ -123,6 +123,12 @@ struct PlaySession {
     double laneBurstMs[bms::kLaneCount] = {0};    // explosion: follows a hit
     bool laneHeld[bms::kLaneCount] = {false};
     int laneLastWav[bms::kLaneCount] = {0};  // replayed when a lane is pressed empty
+
+    // Integrated scroll: distance travelled is the integral of the speed factor,
+    // so a SC change bends the note spacing without touching the timing.
+    std::vector<double> scrollTimes;
+    std::vector<double> scrollCum;      // travel up to each change
+    std::vector<double> scrollFactors;  // factor in force from that change
     // Where each lane was drawn this frame, so effects can be painted on top.
     int laneScreenX[bms::kLaneCount] = {0};
     int laneScreenW[bms::kLaneCount] = {0};
@@ -1321,6 +1327,21 @@ void stepLoad(App& app) {
     s.laneCursor.assign(bms::kLaneCount, 0);
     s.judged.assign(s.chart.notes.size(), 0);
     s.soundPlayed.assign(s.chart.notes.size(), 0);
+
+    // Build the cumulative speed curve once; playback only evaluates it.
+    {
+        double cum = 0.0;
+        double last = 0.0;
+        double factor = 1.0;
+        for (const bms::Chart::ScrollChange& change : s.chart.scrollChanges) {
+            cum += (change.timeMs - last) * factor;
+            last = change.timeMs;
+            factor = change.factor;
+            s.scrollTimes.push_back(last);
+            s.scrollCum.push_back(cum);
+            s.scrollFactors.push_back(factor);
+        }
+    }
     for (size_t i = 0; i < s.chart.notes.size(); i++) {
         const int lane = s.chart.notes[i].lane;
         if (lane >= 0 && lane < bms::kLaneCount) s.laneNotes[static_cast<size_t>(lane)].push_back(i);
@@ -1631,6 +1652,31 @@ int laneCountOf(const App& app) {
 int keyCountOf(const App& app) { return laneCountOf(app) - 1; }
 
 // One 8 lane field (scratch + 7 keys). `laneBase` is 0 for 1P, 8 for 2P.
+// Distance along the lane, in milliseconds of travel at the base speed. Notes are
+// placed by this integral rather than by the raw time difference, which is what
+// makes an SC change bend the spacing without moving anything in time.
+double scrollTimeAt(const PlaySession& p, double timeMs) {
+    if (p.scrollTimes.empty()) return timeMs;
+
+    size_t lo = 0;
+    size_t hi = p.scrollTimes.size();
+    while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+        if (p.scrollTimes[mid] <= timeMs) lo = mid + 1;
+        else hi = mid;
+    }
+
+    double cum = 0.0;
+    double last = 0.0;
+    double factor = 1.0;
+    if (lo > 0) {
+        cum = p.scrollCum[lo - 1];
+        last = p.scrollTimes[lo - 1];
+        factor = (lo - 1 < p.scrollFactors.size()) ? p.scrollFactors[lo - 1] : 1.0;
+    }
+    return cum + (timeMs - last) * factor;
+}
+
 void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) {
     const skin::Skin& sk = app.skin;
     const bool textured = sk.loaded;
@@ -1767,7 +1813,8 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         const int w = laneWidth - 8;  // small border gap around the note
         const int noteH = textured ? sk.noteHeight : 18;
         const int nx = x + (laneWidth - w) / 2;
-        const int y = judgeY - static_cast<int>(delta * pixelsPerMs) - noteH / 2;
+        const double travel = scrollTimeAt(p, n.timeMs) - scrollTimeAt(p, p.nowMs);
+        const int y = judgeY - static_cast<int>(travel * pixelsPerMs) - noteH / 2;
         if (y < laneY || y > judgeY + 8) continue;
 
         if (textured && sk.note[slot]) {

@@ -568,6 +568,31 @@ void testLibraryCache() {
     std::remove(path);
 }
 
+
+// SC/SP change how fast notes travel, never their timestamps.
+void testScrollChannel() {
+    const char* path = "scroll_test.bms";
+    std::ofstream f(path);
+    f << "#TITLE Scroll\n#BPM 120\n#SCROLL01 2.0\n#SPEED01 0.5\n";
+    f << "#00111:0100\n";       // a note at beat 0
+    f << "#001SC:0100\n";       // scroll doubles at beat 0
+    f << "#002SP:0100\n";       // and halves at beat 1
+    f.close();
+
+    bms::Chart chart;
+    std::string err;
+    check(bms::parseFile(path, chart, err), "scroll chart parses");
+    check(chart.scrollChanges.size() == 2,
+          "both scroll objects recorded", std::to_string(chart.scrollChanges.size()));
+    if (chart.scrollChanges.size() == 2) {
+        check(chart.scrollChanges[0].factor == 2.0, "SC factor from #SCROLL01");
+        check(chart.scrollChanges[1].factor == 0.5, "SP factor from #SPEED01");
+        check(chart.scrollChanges[0].timeMs < chart.scrollChanges[1].timeMs,
+              "scroll changes are ordered");
+    }
+    std::remove(path);
+}
+
 }  // namespace
 
 int main() {
@@ -590,6 +615,7 @@ int main() {
     testJudgementWindows();
     testBgaAndTextHeaders();
     testLibraryCache();
+    testScrollChannel();
     testKeymapRoundTrip();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

@@ -116,6 +116,8 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
     std::map<int, MeasureData> measures;
     std::unordered_map<int, double> bpmByIndex;  // #BPMxx
     std::unordered_map<int, double> stopByIndex;  // #STOPxx (not applied yet)
+        std::unordered_map<int, double> scrollByIndex;  // #SCROLLxx: scroll multiplier
+        std::unordered_map<int, double> speedByIndex;   // #SPEEDxx: legacy scroll multiplier
     std::unordered_map<int, std::string> wavByIndex;
     std::vector<std::string> bmpByIndex;  // #BMPxx, index -> image file
     std::vector<RawLine> dataLines;
@@ -246,6 +248,14 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
         } else if (cmd.rfind("STOP", 0) == 0 && cmd.size() > 3) {
             const int index = static_cast<int>(pairValue(cmd.c_str() + 3, 36));
             if (index > 0) stopByIndex[index] = std::atof(arg.c_str());
+        } else if (cmd.rfind("SCROLL", 0) == 0 && cmd.size() > 6) {
+            // #SCROLLxx: multiplier applied by channel SC objects.
+            const int index = static_cast<int>(pairValue(cmd.c_str() + 6, 36));
+            if (index > 0) scrollByIndex[index] = std::atof(arg.c_str());
+        } else if (cmd.rfind("SPEED", 0) == 0 && cmd.size() > 5) {
+            // #SPEEDxx: the older spelling, driven by channel SP.
+            const int index = static_cast<int>(pairValue(cmd.c_str() + 5, 36));
+            if (index > 0) speedByIndex[index] = std::atof(arg.c_str());
         }
     }
 
@@ -378,6 +388,23 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
             }
 
             bool bgm = (ch == "01");
+            // Scroll speed channels: SC (with #SCROLLxx) and the legacy SP
+            // (with #SPEEDxx). They never move a note in time, only in space.
+            if (ch == "SC" || ch == "SP") {
+                const auto& table = (ch == "SC") ? scrollByIndex : speedByIndex;
+                const size_t pairs = rl.data.size() / 2;
+                for (size_t i = 0; i < pairs; i++) {
+                    const int value = pairValue(rl.data.c_str() + i * 2, out.base);
+                    if (value == 0) continue;
+                    const auto it = table.find(value);
+                    Chart::ScrollChange change;
+                    change.timeMs = timeAt(m, static_cast<double>(i) / static_cast<double>(pairs));
+                    change.factor = (it != table.end()) ? it->second : 1.0;
+                    out.scrollChanges.push_back(change);
+                }
+                continue;
+            }
+
             int lane = laneForChannel(ch);
             bool ln = isLongNoteChannel(ch);
             if (!bgm && lane < 0) continue;
@@ -426,6 +453,11 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
         }
         out.notes.swap(kept);
     }
+    std::stable_sort(out.scrollChanges.begin(), out.scrollChanges.end(),
+                     [](const Chart::ScrollChange& a, const Chart::ScrollChange& b) {
+                         return a.timeMs < b.timeMs;
+                     });
+
     std::sort(out.bpmChanges.begin(), out.bpmChanges.end(),
               [](const BpmChange& a, const BpmChange& b) { return a.timeMs < b.timeMs; });
 
