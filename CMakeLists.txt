@@ -7,7 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Parser + formatting: no SDL, no libnx, so it also builds on a PC and is unit
 # tested there.
-add_library(bms_core src/bms.cpp)
+add_library(bms_core src/bms.cpp src/encoding.cpp)
 target_include_directories(bms_core PUBLIC src)
 target_compile_options(bms_core PRIVATE -Wall -Wextra -Wpedantic)
 

@@ -8,7 +8,10 @@
 #include <string>
 #include <vector>
 
+#include <initializer_list>
+
 #include "../src/bms.h"
+#include "../src/encoding.h"
 
 namespace {
 
@@ -171,6 +174,56 @@ void testFormatTime() {
     check(bms::formatTime(61234) == "1:01.234", "formatTime 61.234s", bms::formatTime(61234));
 }
 
+std::string bytes(std::initializer_list<int> values) {
+    std::string s;
+    for (int v : values) s += static_cast<char>(v);
+    return s;
+}
+
+// UTF-8 bytes of the Japanese word for "test", used by the tests below.
+const std::string kTestWord = bytes({0xE3, 0x83, 0x86, 0xE3, 0x82, 0xB9, 0xE3, 0x83, 0x88});
+
+// The Japanese word for "test": CP932 83 65 83 58 83 67,
+// UTF-8 E3 83 86 E3 82 B9 E3 83 88.
+void testEncodingConversion() {
+    const std::string sjis = bytes({0x83, 0x65, 0x83, 0x58, 0x83, 0x67});
+    const std::string utf8 = bytes({0xE3, 0x83, 0x86, 0xE3, 0x82, 0xB9, 0xE3, 0x83, 0x88});
+    check(encoding::toUtf8(sjis) == utf8, "CP932 title converts to UTF-8",
+          encoding::toUtf8(sjis));
+
+    const std::string ascii = "#TITLE PLAIN";
+    check(encoding::toUtf8(ascii) == ascii, "valid UTF-8 passes through");
+
+    // UTF-16LE BOM + "A"
+    const std::string u16 = bytes({0xFF, 0xFE, 0x41, 0x00});
+    check(encoding::toUtf8(u16) == "A", "UTF-16LE BOM decodes", encoding::toUtf8(u16));
+
+    check(encoding::isValidUtf8(utf8), "UTF-8 validator accepts UTF-8");
+    check(!encoding::isValidUtf8(sjis), "UTF-8 validator rejects CP932");
+}
+
+// A chart file on disk in Shift-JIS must load with a readable title.
+void testShiftJisFileOnDisk() {
+    const char* path = "sjis_chart_test.bms";
+    {
+        std::string data;
+        data += "#TITLE ";
+        data += bytes({0x83, 0x65, 0x83, 0x58, 0x83, 0x67});  // 銉嗐偣銉?
+        data += "\n#BPM 120\n#00111:01\n";
+        FILE* f = std::fopen(path, "wb");
+        check(f != nullptr, "temp chart created");
+        if (!f) return;
+        std::fwrite(data.data(), 1, data.size(), f);
+        std::fclose(f);
+    }
+    bms::Chart c;
+    std::string err;
+    const bool ok = bms::parseFile(path, c, err);
+    check(ok, "Shift-JIS chart parses", err);
+    check(c.title == kTestWord, "Shift-JIS title is UTF-8 after loading", c.title);
+    std::remove(path);
+}
+
 }  // namespace
 
 int main() {
@@ -182,6 +235,8 @@ int main() {
     testRandomTakesFirstBranch();
     testWavTable();
     testFormatTime();
+    testEncodingConversion();
+    testShiftJisFileOnDisk();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

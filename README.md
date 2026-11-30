@@ -87,23 +87,47 @@ sdmc:/switch/bms-nx/
 | 文件 | 内容 |
 |---|---|
 | `src/bms.cpp/.h` | BMS 解析(header、`#mmmcc` 数据、BPM 变化 `03`/`08`、变拍 `02`、`#RANDOM` 第一分支、WAV 表、Lane 映射),无 SDL 依赖 |
-| `tests/parser_tests.cpp` | 33 项主机测试(时间轴、BPM 变化、变拍、轨道映射、BGM 不计分、RANDOM、WAV 表) |
-| `src/font.cpp/.h` | 5×7 位图字体 |
+| `src/encoding.cpp/.h` | 文本编码归一化:BOM 识别、UTF-16 解码、UTF-8 校验、CP932(Shift-JIS)转 UTF-8 |
+| `src/cp932.inc` | 由 `tools/gen_cp932.py` 生成的 9667 条 Shift-JIS → Unicode 映射表 |
+| `tests/parser_tests.cpp` | 41 项主机测试(时间轴、BPM 变化、变拍、轨道映射、BGM 不计分、RANDOM、WAV 表、编码转换、Shift-JIS 文件) |
+| `src/font.cpp/.h` | 5×7 位图字体 + UTF-8 解码 |
 | `src/main.cpp` | SDL 应用:扫描、列表、信息页 |
 | `tools/stub/SDL2/SDL.h` | 只用于主机侧语法检查(`g++ -fsyntax-only -I tools/stub`) |
 
 主机侧自检:
 
 ```bash
-g++ -std=c++17 -O1 -Wall -Wextra src/bms.cpp tests/parser_tests.cpp -o /tmp/pt && /tmp/pt
+g++ -std=c++17 -O1 -Wall -Wextra -Werror src/bms.cpp src/encoding.cpp tests/parser_tests.cpp -o /tmp/pt && /tmp/pt
 g++ -fsyntax-only -std=c++17 -Wall -Wextra -I tools/stub -I src src/main.cpp src/font.cpp
 ```
+
+## 文本编码
+
+BMS 文件编码很杂,现在统一在解析层归一化成 UTF-8:
+
+| 输入 | 处理 |
+|---|---|
+| UTF-8(带/不带 BOM) | 直接使用,BOM 去掉 |
+| UTF-16 LE / BE(带 BOM) | 解码成 UTF-8(含代理对) |
+| Shift-JIS / CP932 | 用 `src/cp932.inc` 的 9667 条映射表转 UTF-8 |
+| 无法识别的字节 | 替换成 U+FFFD |
 
 ## 已知限制(先记下来,别当 bug)
 
 - 字体是内置 5×7 位图:ASCII 全支持,另外认得 BMS 标题里常见的符号(★☆♪♫♥♡・〜～→←×÷…);
-  **汉字/假名仍然显示成 `?`** —— 要显示日文需要打包一套 CJK 位图字体,可以下一步做;
-- 谱面文本按 UTF-8 读取;Shift-JIS 编码的旧谱面需要先转码,否则标题会是乱码;
+  **汉字/假名/谚文/西里尔字母仍然显示成 `?`** —— 数据层已经是正确的 UTF-8,
+  缺的是字形。下一步换成图集字体(见下);
 - `#STOP`、BGA、`#LNTYPE`、`#BASE 62` 之外的扩展命令尚未实现;
 - 2P / DP 不支持;
 - 判定与音频在 M2/M3。
+
+### 字体计划
+
+BMS 标题里有中文、日文、韩文、俄文、德文……自绘 5×7 永远追不上。正确做法是**位图图集**:
+
+1. 用 GNU Unifont(16×16 位图,覆盖整个 BMP,许可为 GPL+字体例外)生成图集二进制;
+2. 运行时把图集上传成一张纹理,按码点查表绘制;
+3. 只需要覆盖"实际用得到"的码点范围:ASCII、Latin-1、希腊、西里尔、假名、CJK 基本区、谚文,
+   图集约 4–8 MB(VGA 级别),放在 SD 卡或 RomFS 都可。
+
+这一步做完,列表里的中日韩俄德标题才能正常显示。

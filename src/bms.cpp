@@ -13,6 +13,8 @@
 #include <dirent.h>
 #include <sys/stat.h>
 
+#include "encoding.h"
+
 namespace bms {
 namespace {
 
@@ -331,7 +333,8 @@ bool parseFile(const std::string& path, Chart& out, std::string& error) {
     }
     std::ostringstream ss;
     ss << f.rdbuf();
-    return parseText(ss.str(), path, out, error);
+    // Charts are UTF-8, UTF-16 or Shift-JIS; everything downstream is UTF-8.
+    return parseText(encoding::toUtf8(ss.str()), path, out, error);
 }
 
 void scanFolder(const std::string& root, std::vector<Entry>& out, int maxDepth) {
@@ -362,10 +365,25 @@ void scanFolder(const std::string& root, std::vector<Entry>& out, int maxDepth) 
 
             Entry e;
             e.path = full;
-            std::ifstream in(full, std::ios::binary);
+            // Read a header-sized prefix only, and normalise its encoding
+            // before looking for #TITLE/#ARTIST.
+            std::string head;
+            {
+                std::ifstream in(full, std::ios::binary);
+                head.resize(16384);
+                in.read(&head[0], static_cast<std::streamsize>(head.size()));
+                head.resize(static_cast<size_t>(in.gcount()));
+            }
+            if (head.size() == 16384) {
+                size_t cut = head.find_last_of('\n');
+                if (cut != std::string::npos) head.resize(cut);
+            }
+            head = encoding::toUtf8(head);
+
+            std::istringstream hs(head);
             std::string line;
             int scanned = 0;
-            while (std::getline(in, line) && scanned < 400) {
+            while (std::getline(hs, line) && scanned < 400) {
                 scanned++;
                 std::string t = upper(trim(line));
                 if (t.rfind("#TITLE ", 0) == 0) e.title = trim(line.substr(7));

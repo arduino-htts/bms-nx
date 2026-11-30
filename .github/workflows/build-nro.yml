@@ -27,7 +27,7 @@ jobs:
       - name: Parser tests (host)
         run: |
           g++ -std=c++17 -O1 -Wall -Wextra -Werror \
-            src/bms.cpp tests/parser_tests.cpp -o parser_tests
+            src/bms.cpp src/encoding.cpp tests/parser_tests.cpp -o parser_tests
           ./parser_tests
 
       - name: SDL syntax check (no SDL needed)
