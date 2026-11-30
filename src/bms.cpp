@@ -115,6 +115,7 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
 
     std::map<int, MeasureData> measures;
     std::unordered_map<int, double> bpmByIndex;  // #BPMxx
+    std::unordered_map<int, double> stopByIndex;  // #STOPxx (not applied yet)
     std::unordered_map<int, std::string> wavByIndex;
     std::vector<RawLine> dataLines;
 
@@ -226,11 +227,15 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
             int b = std::atoi(arg.c_str());
             out.base = (b == 62) ? 62 : 36;
         } else if (cmd.rfind("WAV", 0) == 0 && cmd.size() > 3) {
-            int index = std::atoi(cmd.c_str() + 3);
+            // #WAVxx ids are base36 ("0A".."0Z", "10".."ZZ"), not decimal.
+            const int index = static_cast<int>(pairValue(cmd.c_str() + 3, 36));
             if (index > 0) wavByIndex[index] = arg;
         } else if (cmd.rfind("BPM", 0) == 0 && cmd.size() > 3) {
-            int index = std::atoi(cmd.c_str() + 3);
+            const int index = static_cast<int>(pairValue(cmd.c_str() + 3, 36));
             if (index > 0) bpmByIndex[index] = std::atof(arg.c_str());
+        } else if (cmd.rfind("STOP", 0) == 0 && cmd.size() > 3) {
+            const int index = static_cast<int>(pairValue(cmd.c_str() + 3, 36));
+            if (index > 0) stopByIndex[index] = std::atof(arg.c_str());
         }
     }
 

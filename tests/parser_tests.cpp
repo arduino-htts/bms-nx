@@ -397,6 +397,35 @@ void testPlayerTwoChannelsPlay() {
     check(saw2pScratch, "channel 26 maps to 2P scratch lane 8");
 }
 
+
+// #WAVxx ids are base36: 0A is 10, 10 is 36. Parsing them with atoi() collapsed
+// every lettered id onto 0/1 and silently dropped most of the keysound table
+// (Castor: 99 entries instead of 272, with the long BGM tracks missing).
+void testBase36WavIds() {
+    const char* text =
+        "#BPM 120\n"
+        "#WAV01 a.wav\n"
+        "#WAV0A b.wav\n"   // 10
+        "#WAV10 c.wav\n"   // 36
+        "#WAVZZ d.wav\n"   // 1295
+        "#00111:0A\n"
+        "#00112:10\n";
+    bms::Chart c = parseOk(text, "base36 chart parses");
+    check(c.wavPaths.size() == 1296, "table extends to the highest base36 id",
+          std::to_string(c.wavPaths.size()));
+    if (c.wavPaths.size() > 1295) {
+        check(c.wavPaths[10] == "b.wav", "#WAV0A is id 10", c.wavPaths[10]);
+        check(c.wavPaths[36] == "c.wav", "#WAV10 is id 36", c.wavPaths[36]);
+        check(c.wavPaths[1295] == "d.wav", "#WAVZZ is id 1295", c.wavPaths[1295]);
+    }
+    bool saw10 = false, saw36 = false;
+    for (int id : c.usedWavs) {
+        if (id == 10) saw10 = true;
+        if (id == 36) saw36 = true;
+    }
+    check(saw10 && saw36, "notes reference the base36 ids");
+}
+
 }  // namespace
 
 int main() {
@@ -415,6 +444,7 @@ int main() {
     testNestedRandomBlocks();
     testKeysoundFallsBackToOtherExtension();
     testPlayerTwoChannelsPlay();
+    testBase36WavIds();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
