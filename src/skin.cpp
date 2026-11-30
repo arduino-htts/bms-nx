@@ -178,6 +178,8 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     out.laneInset = asInt(ini, "layout.lane_inset", out.laneInset);
     out.gaugeX = asInt(ini, "layout.gauge_x", out.gaugeX);
     out.gaugeWidth = asInt(ini, "layout.gauge_width", out.gaugeWidth);
+    out.gaugeY = asInt(ini, "layout.gauge_y", out.gaugeY);
+    out.gaugeHeight = asInt(ini, "layout.gauge_height", out.gaugeHeight);
     out.laneX = asInt(ini, "layout.lane_x", out.laneX);
     out.laneRightMargin = asInt(ini, "layout.lane_right", out.laneRightMargin);
     out.laneGap = asInt(ini, "layout.lane_gap", out.laneGap);
@@ -206,6 +208,20 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     out.explosionFrameMs = asInt(ini, "textures.explosion_frame_ms", out.explosionFrameMs);
     out.judgeFrames = asInt(ini, "textures.judge_frames", out.judgeFrames);
     out.comboFrames = asInt(ini, "textures.combo_frames", out.comboFrames);
+
+    // Judge line: the ini key wins, otherwise judge_line.png is picked up on its
+    // own so a drop-in file works without editing the ini.
+    {
+        const std::string named = asString(ini, "textures.judge_line");
+        if (!named.empty()) out.judgeLine = loadTexture(renderer, dir + "/" + named);
+        if (!out.judgeLine) {
+            const std::string guess = dir + "/judge_line.png";
+            if (FILE* f = std::fopen(guess.c_str(), "rb")) {
+                std::fclose(f);
+                out.judgeLine = loadTexture(renderer, guess);
+            }
+        }
+    }
 
     out.panel = loadTexture(renderer, dir + "/" + asString(ini, "textures.panel"));
     if (asString(ini, "textures.panel").empty()) out.panel = nullptr;
@@ -330,6 +346,7 @@ void unload(Skin& s) {
         t = nullptr;
     };
     drop(s.panel);
+    drop(s.judgeLine);
     for (int i = 0; i < 8; i++) {
         drop(s.lane[i]);
         drop(s.note[i]);

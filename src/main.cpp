@@ -113,6 +113,10 @@ struct PlaySession {
     double laneHitMs[bms::kLaneCount] = {0};      // beam: follows the button
     double laneBurstMs[bms::kLaneCount] = {0};    // explosion: follows a hit
     bool laneHeld[bms::kLaneCount] = {false};
+    // Switch triggers are digital and some firmware never reports the release,
+    // so axis holds expire unless they are refreshed.
+    bool laneHeldByAxis[bms::kLaneCount] = {false};
+    double laneAxisAt[bms::kLaneCount] = {0.0};
 };
 
 struct App {
@@ -590,6 +594,14 @@ void updatePlay(App& app) {
         p.cursor++;
     }
 
+    // Axis holds time out so a trigger cannot stay lit after release.
+    for (int lane = 0; lane < bms::kLaneCount; lane++) {
+        if (p.laneHeldByAxis[lane] && p.nowMs - p.laneAxisAt[lane] > 200.0) {
+            p.laneHeld[lane] = false;
+            p.laneHeldByAxis[lane] = false;
+        }
+    }
+
     for (int lane = 0; lane < bms::kLaneCount; lane++) {
         auto& list = p.laneNotes[static_cast<size_t>(lane)];
         size_t& cursor = p.laneCursor[static_cast<size_t>(lane)];
@@ -684,17 +696,21 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     else if (sk.panelFollowsField)
         panelRect.x = left;  // keep x glued to the playfield position
 
-    // Gauge column: a vertical bar filling from the bottom.
+    // Gauge, clipped to the window cut into the artwork.
     {
         const int gx = left + gaugeOffset;
-        const int gw = gaugeW;
-        drawRect(app.renderer, gx, laneY, gw, laneH, 20, 24, 36, 200);
+        const int gy = textured ? sk.gaugeY : laneY;
+        int gh = textured ? sk.gaugeHeight : laneH;
+        if (gh <= 0) gh = judgeY - gy;
+        if (gy + gh > judgeY) gh = judgeY - gy;  // never past the judge line
+        if (gh < 1) gh = 1;
+        drawRect(app.renderer, gx, gy, gaugeW, gh, 20, 24, 36, 200);
         const float g = p.gauge < 0.0f ? 0.0f : (p.gauge > 100.0f ? 100.0f : p.gauge);
-        const int gh = static_cast<int>(laneH * (g / 100.0f));
+        const int fill = static_cast<int>(gh * (g / 100.0f));
         const Uint8 cr = g > 60.0f ? 120 : 255;
         const Uint8 cg = g > 60.0f ? 220 : (g > 30.0f ? 200 : 120);
         const Uint8 cb = g > 60.0f ? 255 : 120;
-        drawRect(app.renderer, gx, laneY + laneH - gh, gw, gh, cr, cg, cb);
+        drawRect(app.renderer, gx, gy + gh - fill, gaugeW, fill, cr, cg, cb);
     }
 
     if (textured && sk.panel && sk.panelLayer == 0) {
@@ -753,7 +769,17 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     // A decorative panel can sit above the rails, under the notes.
     if (textured && sk.panel && sk.panelLayer == 1) skin::draw(app.renderer, sk.panel, panelRect);
 
-    if (!textured) drawRect(app.renderer, left + railOffset, judgeY, railWidth, 4, 255, 90, 120);
+    if (textured && sk.judgeLine) {
+        int tw = 0, th = 0;
+        SDL_QueryTexture(sk.judgeLine, nullptr, nullptr, &tw, &th);
+        if (th > 0) {
+            // Width follows the rails, height comes from the artwork.
+            skin::draw(app.renderer, sk.judgeLine,
+                       skin::Rect{left + railOffset, judgeY - th / 2, railWidth, th});
+        }
+    } else if (!textured) {
+        drawRect(app.renderer, left + railOffset, judgeY, railWidth, 4, 255, 90, 120);
+    }
 
     // With fewer lanes than the panel was drawn for, cover the leftover space.
     if (textured && sk.cover) {
@@ -1064,7 +1090,10 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
             return;
         }
         const int lane = laneForKey(app, scancode);
-        if (lane >= 0) app.play.laneHeld[lane] = true;
+        if (lane >= 0) {
+            app.play.laneHeld[lane] = true;
+            app.play.laneHeldByAxis[lane] = false;
+        }
         pressLane(app, lane);
         return;
     }
@@ -1121,7 +1150,10 @@ void handlePadButton(App& app, Uint8 button) {
             return;
         }
         const int lane = laneForButton(app, button);
-        if (lane >= 0) app.play.laneHeld[lane] = true;
+        if (lane >= 0) {
+            app.play.laneHeld[lane] = true;
+            app.play.laneHeldByAxis[lane] = false;
+        }
         pressLane(app, lane);
         return;
     }
@@ -1255,7 +1287,7 @@ bool init(App& app, const std::string& root) {
         // on the first run: otherwise a fixed asset (say a transparent explosion
         // sheet) never reaches an SD card that already has the old copy.
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-        const char* kSkinVersion = "4";
+        const char* kSkinVersion = "5";
         bool needsCopy = false;
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);
@@ -1411,8 +1443,15 @@ int main(int argc, char** argv) {
                         const int lane = keymap::laneForAxis(app.keys, axis, value);
                         if (lane >= 0) {
                             const bool down = value > 16000 || value < -16000;
-                            if (down && !app.play.laneHeld[lane]) pressLane(app, lane);
-                            app.play.laneHeld[lane] = down;
+                            if (down) {
+                                if (!app.play.laneHeld[lane]) pressLane(app, lane);
+                                app.play.laneHeld[lane] = true;
+                                app.play.laneHeldByAxis[lane] = true;
+                                app.play.laneAxisAt[lane] = app.play.nowMs;
+                            } else {
+                                app.play.laneHeld[lane] = false;
+                                app.play.laneHeldByAxis[lane] = false;
+                            }
                         }
                     }
                     break;

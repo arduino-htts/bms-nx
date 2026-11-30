@@ -50,6 +50,8 @@ struct Skin {
     // artwork: the gauge window and where the rails start/stop.
     int gaugeX = 14;
     int gaugeWidth = 16;
+    int gaugeY = 30;        // top of the gauge window inside the panel
+    int gaugeHeight = 0;    // 0 = down to the judge line
     int laneX = 40;
     int laneRightMargin = 10;
     Rect panelRect{0, 0, 0, 0};  // 0 width/height means "derive from lanes"
@@ -74,6 +76,7 @@ struct Skin {
 
     // Textures (nullptr = not provided)
     SDL_Texture* panel = nullptr;
+    SDL_Texture* judgeLine = nullptr;  // drawn along the judgement position
     SDL_Texture* lane[8] = {nullptr};
     SDL_Texture* note[8] = {nullptr};
     // Covers the area the active layout does not use (e.g. the two missing key
