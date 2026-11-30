@@ -20,6 +20,7 @@
 #include "audio.h"
 #include "bms.h"
 #include "font.h"
+#include "judge.h"
 #include "wav.h"
 
 namespace {
@@ -44,10 +45,22 @@ enum class Screen { List, Info, Play };
 struct PlaySession {
     bms::Chart chart;
     std::vector<wav::Sample> sounds;  // indexed by #WAV id, empty when missing
-    size_t cursor = 0;                // next note to trigger
+    size_t cursor = 0;                // next BGM event to trigger
     double zeroMs = 0.0;              // audio position mapped to chart time 0
     double nowMs = 0.0;
     std::string error;
+
+    // Judgement state
+    std::vector<std::vector<size_t>> laneNotes;  // note indices per lane, time sorted
+    std::vector<size_t> laneCursor;              // first unjudged note per lane
+    std::vector<unsigned char> judged;
+    bool autoplay = true;
+    int combo = 0;
+    int maxCombo = 0;
+    int exScore = 0;
+    int counts[5] = {0, 0, 0, 0, 0};
+    std::string lastJudge;
+    double lastJudgeMs = -1.0e9;
 };
 
 struct App {
@@ -181,6 +194,38 @@ void renderInfo(App& app) {
 
 // ---------------------------------------------------------------------- play
 
+judge::Windows g_windows;
+
+int laneForKey(SDL_Keycode key) {
+    switch (key) {
+        case SDLK_LSHIFT: return 0;  // scratch
+        case SDLK_z: return 1;
+        case SDLK_s: return 2;
+        case SDLK_x: return 3;
+        case SDLK_d: return 4;
+        case SDLK_c: return 5;
+        case SDLK_f: return 6;
+        case SDLK_v: return 7;
+        default: return -1;
+    }
+}
+
+// A pad cannot cover 7 keys + scratch comfortably, but this keeps the game
+// playable without a keyboard.
+int laneForButton(Uint8 button) {
+    switch (button) {
+        case SDL_CONTROLLER_BUTTON_A: return 1;
+        case SDL_CONTROLLER_BUTTON_B: return 2;
+        case SDL_CONTROLLER_BUTTON_X: return 3;
+        case SDL_CONTROLLER_BUTTON_Y: return 4;
+        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return 5;
+        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return 6;
+        case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return 0;  // scratch
+        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return 7;
+        default: return -1;
+    }
+}
+
 void stopPlay(App& app) {
     audio::stopAll();
     app.play = PlaySession{};
@@ -201,7 +246,6 @@ bool startPlay(App& app) {
         const std::string path = bms::resolveKeysound(app.chart, declared);
         if (path.empty()) {
             missing++;
-            std::printf("play: keysound %zu (%s) not found\n", id, declared.c_str());
             continue;
         }
         std::string err;
@@ -214,22 +258,12 @@ bool startPlay(App& app) {
     }
     std::printf("play: %d keysounds loaded, %d missing\n", loaded, missing);
 
-    // Channel census + note stats, written where the SD card can keep it.
-    {
-#ifdef __SWITCH__
-        const char* logPath = "sdmc:/switch/bms-nx/last-chart.txt";
-#else
-        const char* logPath = "last-chart.txt";
-#endif
-        if (FILE* log = std::fopen(logPath, "w")) {
-            std::fprintf(log, "title=%s\n", s.chart.title.c_str());
-            std::fprintf(log, "notes=%d bgm=%d keysounds=%d/%d\n", s.chart.scoredNoteCount,
-                         static_cast<int>(s.chart.notes.size()) - s.chart.scoredNoteCount, loaded,
-                         static_cast<int>(s.chart.wavPaths.size() - 1));
-            for (const auto& kv : s.chart.channelObjectCounts)
-                std::fprintf(log, "channel %s objects=%d\n", kv.first.c_str(), kv.second);
-            std::fclose(log);
-        }
+    s.laneNotes.assign(bms::kLaneCount, {});
+    s.laneCursor.assign(bms::kLaneCount, 0);
+    s.judged.assign(s.chart.notes.size(), 0);
+    for (size_t i = 0; i < s.chart.notes.size(); i++) {
+        const int lane = s.chart.notes[i].lane;
+        if (lane >= 0 && lane < bms::kLaneCount) s.laneNotes[static_cast<size_t>(lane)].push_back(i);
     }
 
     if (!audio::init()) {
@@ -245,20 +279,76 @@ bool startPlay(App& app) {
     return true;
 }
 
+void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound) {
+    PlaySession& p = app.play;
+    if (noteIndex >= p.judged.size() || p.judged[noteIndex]) return;
+    p.judged[noteIndex] = 1;
+    p.counts[static_cast<int>(r)]++;
+    p.exScore += judge::exScore(r);
+    if (judge::breaksCombo(r)) p.combo = 0;
+    else {
+        p.combo++;
+        if (p.combo > p.maxCombo) p.maxCombo = p.combo;
+    }
+    p.lastJudge = judge::name(r);
+    p.lastJudgeMs = p.nowMs;
+
+    const bms::Note& n = p.chart.notes[noteIndex];
+    if (playSound && n.wav > 0 && static_cast<size_t>(n.wav) < p.sounds.size()) {
+        const wav::Sample& sample = p.sounds[static_cast<size_t>(n.wav)];
+        if (sample.frames > 0) audio::trigger(&sample, 1.0f, false);
+    }
+}
+
+// A key press checks only the next unjudged note in its lane.
+void pressLane(App& app, int lane) {
+    PlaySession& p = app.play;
+    if (!p.error.empty() || p.autoplay) return;
+    if (lane < 0 || lane >= bms::kLaneCount) return;
+    auto& list = p.laneNotes[static_cast<size_t>(lane)];
+    size_t& cursor = p.laneCursor[static_cast<size_t>(lane)];
+    while (cursor < list.size() && p.judged[list[cursor]]) cursor++;
+    if (cursor >= list.size()) return;
+
+    const size_t index = list[cursor];
+    const double delta = p.nowMs - p.chart.notes[index].timeMs;  // + is late
+    if (delta < -g_windows.bad) return;  // far too early: not a hit for this note
+    const judge::Result r = judge::classify(delta, g_windows);
+    if (r == judge::Result::Poor) return;
+    applyJudge(app, index, r, true);
+}
+
 void updatePlay(App& app) {
     PlaySession& p = app.play;
     if (!p.error.empty()) return;
     p.nowMs = audio::positionMs() - p.zeroMs;
 
-    // Trigger every keysound whose time has arrived (BGM included).
+    // BGM always plays by itself; note keysounds sound on hit (or by autoplay).
     while (p.cursor < p.chart.notes.size() && p.chart.notes[p.cursor].timeMs <= p.nowMs) {
         const bms::Note& n = p.chart.notes[p.cursor];
-        if (n.wav > 0 && static_cast<size_t>(n.wav) < p.sounds.size()) {
+        if (n.lane == bms::kLaneNone && n.wav > 0 &&
+            static_cast<size_t>(n.wav) < p.sounds.size()) {
             const wav::Sample& sample = p.sounds[static_cast<size_t>(n.wav)];
-            if (sample.frames > 0)
-                audio::trigger(&sample, 1.0f, n.lane == bms::kLaneNone);
+            if (sample.frames > 0) audio::trigger(&sample, 1.0f, true);
         }
         p.cursor++;
+    }
+
+    for (int lane = 0; lane < bms::kLaneCount; lane++) {
+        auto& list = p.laneNotes[static_cast<size_t>(lane)];
+        size_t& cursor = p.laneCursor[static_cast<size_t>(lane)];
+        while (cursor < list.size()) {
+            const size_t index = list[cursor];
+            const bms::Note& n = p.chart.notes[index];
+            if (p.nowMs < n.timeMs + g_windows.bad) break;
+            if (p.judged[index]) {
+                cursor++;
+                continue;
+            }
+            if (p.autoplay) applyJudge(app, index, judge::Result::Perfect, true);
+            else applyJudge(app, index, judge::Result::Poor, false);
+            cursor++;
+        }
     }
 }
 
@@ -275,11 +365,13 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     drawRect(app.renderer, left, kJudgeLineY, fieldWidth, 4, 255, 90, 120);
 
     PlaySession& p = app.play;
-    for (const bms::Note& n : p.chart.notes) {
+    for (size_t i = 0; i < p.chart.notes.size(); i++) {
+        const bms::Note& n = p.chart.notes[i];
         if (n.lane < laneBase || n.lane >= laneBase + 8) continue;
         const double delta = n.timeMs - nowMs;
         if (delta > windowMs) break;  // notes are sorted by time
         if (delta < -200.0) continue;
+        if (p.judged.size() == p.chart.notes.size() && p.judged[i]) continue;
         const int slot = n.lane - laneBase;
         const int x = left + slot * kLaneWidth + 6;
         const int y = kJudgeLineY - static_cast<int>(delta * kPixelsPerMs) - 10;
@@ -315,7 +407,6 @@ void renderPlay(App& app) {
         font::drawText(app.renderer, 40, 200, 2, "PLAYBACK ERROR", 255, 120, 120);
         font::drawText(app.renderer, 40, 250, 1, p.error, 255, 170, 170);
     } else if (doublePlay) {
-        // 7+7: 1P on the left half, 2P mirrored on the right.
         drawField(app, 8, 0, p.nowMs, windowMs);
         drawField(app, kWidth / 2 + 8, 8, p.nowMs, windowMs);
     } else {
@@ -323,12 +414,46 @@ void renderPlay(App& app) {
     }
 
     drawHeader(app, p.chart.title.empty() ? "PLAY" : p.chart.title);
-    char hud[192];
-    std::snprintf(hud, sizeof hud, "%s / %s   VOICES %d   DROPPED %d%s",
-                  bms::formatTime(p.nowMs).c_str(), bms::formatTime(p.chart.lengthMs).c_str(),
-                  audio::activeVoices(), audio::droppedTriggers(), doublePlay ? "   DP" : "");
+
+    // Judgement feedback
+    char combo[32];
+    if (p.combo > 0) {
+        std::snprintf(combo, sizeof combo, "%d", p.combo);
+        font::drawTextAligned(app.renderer, 24, 150, 3, font::Align::Left, combo, 255, 235, 140);
+        font::drawText(app.renderer, 24, 210, 1, "COMBO", 200, 180, 120);
+    }
+    if (!p.lastJudge.empty() && p.nowMs - p.lastJudgeMs < 600.0) {
+        Uint8 r = 150, g = 220, b = 255;
+        if (p.lastJudge == "GREAT") {
+            r = 180;
+            g = 255;
+            b = 180;
+        } else if (p.lastJudge == "GOOD") {
+            r = 255;
+            g = 230;
+            b = 150;
+        } else if (p.lastJudge == "BAD" || p.lastJudge == "POOR") {
+            r = 255;
+            g = 130;
+            b = 130;
+        }
+        font::drawText(app.renderer, 24, 250, 2, p.lastJudge, r, g, b);
+    }
+
+    char hud[256];
+    std::snprintf(hud, sizeof hud,
+                  "EX %d   PG %d  GR %d  GD %d  BD %d  PR %d   %s   VOICES %d",
+                  p.exScore, p.counts[0], p.counts[1], p.counts[2], p.counts[3], p.counts[4],
+                  p.autoplay ? "AUTOPLAY" : "PLAY", audio::activeVoices());
     font::drawText(app.renderer, 24, 610, 1, hud, 150, 200, 230);
-    drawFooter(app, "B/PLUS: STOP   (AUTOPLAY)");
+
+    char timebuf[64];
+    std::snprintf(timebuf, sizeof timebuf, "%s / %s", bms::formatTime(p.nowMs).c_str(),
+                  bms::formatTime(p.chart.lengthMs).c_str());
+    font::drawTextAligned(app.renderer, kWidth - 24, 96, 1, font::Align::Right, timebuf, 120, 160,
+                          200);
+
+    drawFooter(app, p.autoplay ? "B/PLUS: STOP   MINUS: PLAY MODE" : "B/PLUS: STOP   MINUS: AUTOPLAY");
 }
 
 // -------------------------------------------------------------------- input
@@ -340,7 +465,11 @@ void handleKey(App& app, SDL_Keycode key) {
         else app.running = false;
         return;
     }
-    if (app.screen == Screen::Play) return;
+    if (app.screen == Screen::Play) {
+        if (key == SDLK_TAB) app.play.autoplay = !app.play.autoplay;
+        else pressLane(app, laneForKey(key));
+        return;
+    }
     if (app.screen == Screen::Info) {
         if (key == SDLK_RETURN || key == SDLK_SPACE) startPlay(app);
         else if (key == SDLK_b || key == SDLK_BACKSPACE) app.screen = Screen::List;
@@ -364,7 +493,15 @@ void handlePadButton(App& app, Uint8 button) {
     app.lastButton = static_cast<int>(button);
 
     if (app.screen == Screen::Play) {
-        if (button == SDL_CONTROLLER_BUTTON_B || button == SDL_CONTROLLER_BUTTON_START) stopPlay(app);
+        if (button == SDL_CONTROLLER_BUTTON_START) {
+            stopPlay(app);
+            return;
+        }
+        if (button == SDL_CONTROLLER_BUTTON_BACK) {
+            app.play.autoplay = !app.play.autoplay;
+            return;
+        }
+        pressLane(app, laneForButton(button));
         return;
     }
     if (app.screen == Screen::Info) {

@@ -17,6 +17,7 @@
 
 #include "../src/bms.h"
 #include "../src/encoding.h"
+#include "../src/judge.h"
 #include "../src/wav.h"
 
 namespace {
@@ -426,6 +427,23 @@ void testBase36WavIds() {
     check(saw10 && saw36, "notes reference the base36 ids");
 }
 
+
+void testJudgementWindows() {
+    using judge::Result;
+    check(judge::classify(0.0) == Result::Perfect, "dead on is perfect");
+    check(judge::classify(-19.0) == Result::Perfect, "early 19 ms is perfect");
+    check(judge::classify(21.0) == Result::Great, "21 ms late is great");
+    check(judge::classify(-44.0) == Result::Great, "44 ms early is great");
+    check(judge::classify(60.0) == Result::Good, "60 ms is good");
+    check(judge::classify(75.0) == Result::Bad, "75 ms is bad");
+    check(judge::classify(-95.0) == Result::Poor, "95 ms is poor");
+    check(judge::exScore(Result::Perfect) == 2 && judge::exScore(Result::Great) == 1 &&
+              judge::exScore(Result::Good) == 0,
+          "ex score weights");
+    check(judge::breaksCombo(Result::Poor) && !judge::breaksCombo(Result::Bad),
+          "only poor breaks the combo");
+}
+
 }  // namespace
 
 int main() {
@@ -445,6 +463,7 @@ int main() {
     testKeysoundFallsBackToOtherExtension();
     testPlayerTwoChannelsPlay();
     testBase36WavIds();
+    testJudgementWindows();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
