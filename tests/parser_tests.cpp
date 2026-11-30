@@ -12,6 +12,7 @@
 
 #include "../src/bms.h"
 #include "../src/encoding.h"
+#include "../src/wav.h"
 
 namespace {
 
@@ -224,6 +225,59 @@ void testShiftJisFileOnDisk() {
     std::remove(path);
 }
 
+
+// Minimal 48 kHz stereo PCM16 WAV built in memory: two frames of silence then
+// two frames at half scale.
+void testWavDecode() {
+    std::string body;
+    auto u16 = [&](uint16_t v) {
+        body += static_cast<char>(v & 0xFF);
+        body += static_cast<char>((v >> 8) & 0xFF);
+    };
+    auto u32 = [&](uint32_t v) {
+        for (int i = 0; i < 4; i++) body += static_cast<char>((v >> (8 * i)) & 0xFF);
+    };
+    std::string data;
+    for (int i = 0; i < 4; i++) {  // 4 frames, interleaved stereo
+        int16_t v = static_cast<int16_t>(i * 8192);
+        data += static_cast<char>(v & 0xFF);
+        data += static_cast<char>((v >> 8) & 0xFF);
+        data += static_cast<char>(v & 0xFF);
+        data += static_cast<char>((v >> 8) & 0xFF);
+    }
+
+    std::string riff;
+    riff += "RIFF";
+    u32(static_cast<uint32_t>(36 + data.size()));
+    riff += body;
+    body.clear();
+    riff += "WAVEfmt ";
+    u32(16);
+    u16(1);        // PCM
+    u16(2);        // channels
+    u32(48000);    // rate
+    u32(48000 * 4);
+    u16(4);        // block align
+    u16(16);       // bits
+    riff += body;
+    body.clear();
+    riff += "data";
+    u32(static_cast<uint32_t>(data.size()));
+    riff += body;
+    riff += data;
+
+    wav::Sample sample;
+    std::string err;
+    const bool ok = wav::decode(reinterpret_cast<const uint8_t*>(riff.data()), riff.size(), sample,
+                               err);
+    check(ok, "WAV decodes", err);
+    check(sample.frames == 4, "WAV frame count", std::to_string(sample.frames));
+    if (sample.frames == 4) {
+        check(sample.pcm[0] == 0 && sample.pcm[1] == 0, "first frame silent");
+        check(sample.pcm[6] == 3 * 8192, "fourth frame value");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -237,6 +291,7 @@ int main() {
     testFormatTime();
     testEncodingConversion();
     testShiftJisFileOnDisk();
+    testWavDecode();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

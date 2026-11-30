@@ -7,7 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Parser + formatting: no SDL, no libnx, so it also builds on a PC and is unit
 # tested there.
-add_library(bms_core src/bms.cpp src/encoding.cpp)
+add_library(bms_core src/bms.cpp src/encoding.cpp src/wav.cpp)
 target_include_directories(bms_core PUBLIC src)
 target_compile_options(bms_core PRIVATE -Wall -Wextra -Wpedantic)
 
@@ -23,14 +23,14 @@ if(NOT NINTENDO_SWITCH)
     if(BMS_NX_DESKTOP)
         find_package(PkgConfig REQUIRED)
         pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2>=2.0.18)
-        add_executable(bms-nx src/main.cpp src/font.cpp)
+        add_executable(bms-nx src/main.cpp src/font.cpp src/audio.cpp)
         target_link_libraries(bms-nx PRIVATE bms_core PkgConfig::SDL2)
     endif()
 else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2>=2.0.18)
 
-    add_executable(bms-nx src/main.cpp src/font.cpp)
+    add_executable(bms-nx src/main.cpp src/font.cpp src/audio.cpp)
     target_link_libraries(bms-nx PRIVATE bms_core PkgConfig::SDL2 ${SDL2_STATIC_LIBRARIES})
 
     nx_generate_nacp(OUTPUT bms-nx.nacp

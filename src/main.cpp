@@ -1,12 +1,14 @@
 // bms-nx — a BMS player for Nintendo Switch homebrew.
 //
-// Milestone 1 (this file): boots, scans <exe dir>/BMS, lists charts, shows chart
-// info. Audio playback and the falling-note playfield land in milestone 2.
+// Milestone 2: chart list, chart info, and a play screen that scrolls the
+// notefield and plays every keysound (BGM and notes) on the audio clock.
+// Pressing keys is not judged yet; that is milestone 3.
 //
 // Song folder is fixed: sdmc:/switch/bms-nx/BMS (desktop build: ./BMS or argv[1]).
 
 #include <SDL2/SDL.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -15,20 +17,38 @@
 #include <switch.h>
 #endif
 
+#include "audio.h"
 #include "bms.h"
 #include "font.h"
+#include "wav.h"
 
 namespace {
 
 constexpr int kWidth = 1280;
 constexpr int kHeight = 720;
 constexpr int kRowHeight = 52;
+constexpr int kLaneCount = bms::kLaneCount;  // 7 keys + scratch
+constexpr int kLaneWidth = 78;
+constexpr int kPlayfieldHeight = 560;
+constexpr int kJudgeLineY = 640;
+constexpr double kPixelsPerMs = 0.42;
 
 #ifdef __SWITCH__
 const char* kChartsRoot = "sdmc:/switch/bms-nx/BMS";
 #else
 const char* kChartsRoot = "BMS";
 #endif
+
+enum class Screen { List, Info, Play };
+
+struct PlaySession {
+    bms::Chart chart;
+    std::vector<wav::Sample> sounds;  // indexed by #WAV id, empty when missing
+    size_t cursor = 0;                // next note to trigger
+    double zeroMs = 0.0;              // audio position mapped to chart time 0
+    double nowMs = 0.0;
+    std::string error;
+};
 
 struct App {
     SDL_Window* window = nullptr;
@@ -38,16 +58,18 @@ struct App {
     std::vector<bms::Entry> entries;
     int cursor = 0;
     int scroll = 0;
+    int lastButton = -1;
 
-    bool showInfo = false;
+    Screen screen = Screen::List;
     bms::Chart chart;
     std::string infoError;
+    PlaySession play;
 
-    int lastButton = -1;  // last SDL controller button index, shown for diagnostics
     bool running = true;
 };
 
-void drawRect(SDL_Renderer* r, int x, int y, int w, int h, Uint8 cr, Uint8 cg, Uint8 cb, Uint8 ca = 255) {
+void drawRect(SDL_Renderer* r, int x, int y, int w, int h, Uint8 cr, Uint8 cg, Uint8 cb,
+              Uint8 ca = 255) {
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(r, cr, cg, cb, ca);
     SDL_Rect rect{x, y, w, h};
@@ -62,12 +84,13 @@ void drawHeader(App& app, const std::string& title) {
 void drawFooter(App& app, const std::string& hint) {
     drawRect(app.renderer, 0, kHeight - 48, kWidth, 48, 16, 20, 32);
     font::drawText(app.renderer, 24, kHeight - 30, 1, hint, 150, 160, 190);
-    // Font state on screen: if the atlas failed to load everything renders as
-    // hollow boxes, and this says why without needing a log.
-    const std::string status = std::string("FONT ") + font::statusText();
+    const std::string status =
+        std::string("FONT ") + font::statusText() + "  BTN:" + std::to_string(app.lastButton);
     font::drawText(app.renderer, kWidth - font::textWidth(status, 1) - 16, kHeight - 30, 1, status,
                    90, 110, 150);
 }
+
+// ---------------------------------------------------------------- list / info
 
 void openChart(App& app) {
     app.chart = bms::Chart{};
@@ -75,16 +98,13 @@ void openChart(App& app) {
     if (app.entries.empty()) return;
     const bms::Entry& e = app.entries[static_cast<size_t>(app.cursor)];
     std::string err;
-    if (!bms::parseFile(e.path, app.chart, err)) {
-        app.infoError = err.empty() ? "parse failed" : err;
-    }
-    app.showInfo = true;
+    if (!bms::parseFile(e.path, app.chart, err)) app.infoError = err.empty() ? "parse failed" : err;
+    app.screen = Screen::Info;
 }
 
 void renderList(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 8, 10, 18, 255);
     SDL_RenderClear(app.renderer);
-
     drawHeader(app, "BMS-NX  CHART LIST");
 
     const int visible = (kHeight - 72 - 48) / kRowHeight;
@@ -93,35 +113,29 @@ void renderList(App& app) {
 
     if (app.entries.empty()) {
         font::drawText(app.renderer, 40, 130, 2, "NO CHARTS FOUND", 255, 120, 120);
-        font::drawText(app.renderer, 40, 190, 1, std::string("PUT .BMS FILES IN: ") + kChartsRoot,
-                       170, 180, 210);
+        font::drawText(app.renderer, 40, 190, 1, std::string("PUT BMS FILES IN: ") + kChartsRoot, 170,
+                       180, 210);
     }
 
     for (int i = 0; i < visible; i++) {
-        int index = app.scroll + i;
+        const int index = app.scroll + i;
         if (index >= static_cast<int>(app.entries.size())) break;
         const bms::Entry& e = app.entries[static_cast<size_t>(index)];
-        int y = 90 + i * kRowHeight;
-        bool selected = (index == app.cursor);
-        if (selected) drawRect(app.renderer, 8, y - 4, kWidth - 16, kRowHeight - 4, 40, 70, 120, 220);
-
+        const int y = 90 + i * kRowHeight;
+        if (index == app.cursor)
+            drawRect(app.renderer, 8, y - 4, kWidth - 16, kRowHeight - 4, 40, 70, 120, 220);
         char number[16];
         std::snprintf(number, sizeof number, "%03d", index + 1);
         font::drawText(app.renderer, 16, y + 4, 1, number, 120, 140, 180);
         font::drawText(app.renderer, 96, y + 2, 2, e.title, 235, 240, 255);
-        if (!e.artist.empty())
-            font::drawText(app.renderer, 96, y + 34, 1, e.artist, 150, 170, 200);
+        if (!e.artist.empty()) font::drawText(app.renderer, 96, y + 34, 1, e.artist, 150, 170, 200);
     }
 
     char counter[64];
     std::snprintf(counter, sizeof counter, "%d CHARTS", static_cast<int>(app.entries.size()));
-    font::drawText(app.renderer, kWidth - font::textWidth(counter, 1) - 24, 36, 1, counter, 150,
-                   200, 230);
+    font::drawTextAligned(app.renderer, kWidth - 24, 36, 1, font::Align::Right, counter, 150, 200, 230);
 
-    char hint[96];
-    std::snprintf(hint, sizeof hint, "UP/DOWN: MOVE   A: OPEN   PLUS: QUIT   BTN:%d",
-                  app.lastButton);
-    drawFooter(app, hint);
+    drawFooter(app, "UP/DOWN: MOVE   A: OPEN   PLUS: QUIT");
 }
 
 void renderInfo(App& app) {
@@ -131,7 +145,6 @@ void renderInfo(App& app) {
 
     int y = 100;
     const bms::Entry& e = app.entries[static_cast<size_t>(app.cursor)];
-
     auto line = [&](const std::string& label, const std::string& value, int size = 2) {
         font::drawText(app.renderer, 40, y + 8, 1, label, 130, 150, 190);
         font::drawText(app.renderer, 300, y, size, value, 235, 240, 255);
@@ -145,8 +158,7 @@ void renderInfo(App& app) {
     if (!app.infoError.empty()) {
         y += 12;
         font::drawText(app.renderer, 40, y, 2, "ERROR:", 255, 120, 120);
-        y += 40;
-        font::drawText(app.renderer, 40, y, 1, app.infoError, 255, 160, 160);
+        font::drawText(app.renderer, 40, y + 40, 1, app.infoError, 255, 160, 160);
     } else {
         char buf[128];
         std::snprintf(buf, sizeof buf, "%d", app.chart.scoredNoteCount);
@@ -159,64 +171,182 @@ void renderInfo(App& app) {
         std::snprintf(buf, sizeof buf, "%d / %d", static_cast<int>(app.chart.usedWavs.size()),
                       static_cast<int>(app.chart.wavPaths.size() - 1));
         line("KEYSOUNDS", buf);
-
         y += 16;
-        font::drawText(app.renderer, 40, y, 1, "MILESTONE 2 ADDS THE PLAYFIELD AND AUDIO.",
-                       150, 180, 210);
+        font::drawText(app.renderer, 40, y, 1, "A: PLAY   (AUTOPLAY, NO JUDGEMENT YET)", 150, 180,
+                       210);
     }
 
-    char hint[64];
-    std::snprintf(hint, sizeof hint, "B: BACK   PLUS: QUIT   BTN:%d", app.lastButton);
-    drawFooter(app, hint);
+    drawFooter(app, "A: PLAY   B: BACK   PLUS: QUIT");
 }
 
+// ---------------------------------------------------------------------- play
+
+void stopPlay(App& app) {
+    audio::stopAll();
+    app.play = PlaySession{};
+    app.screen = Screen::Info;
+}
+
+bool startPlay(App& app) {
+    PlaySession s;
+    s.chart = app.chart;
+    const size_t wavCount = app.chart.wavPaths.size();
+    s.sounds.resize(wavCount);
+
+    int loaded = 0;
+    int missing = 0;
+    for (size_t id = 1; id < wavCount; id++) {
+        const std::string& declared = app.chart.wavPaths[id];
+        if (declared.empty()) continue;
+        const std::string path = bms::resolveKeysound(app.chart, declared);
+        if (path.empty()) {
+            missing++;
+            continue;
+        }
+        std::string err;
+        if (!wav::load(path, s.sounds[id], err)) {
+            missing++;
+            continue;
+        }
+        loaded++;
+    }
+    std::printf("play: %d keysounds loaded, %d missing\n", loaded, missing);
+
+    if (!audio::init()) {
+        s.error = "audio device failed to open";
+        app.play = std::move(s);
+        app.screen = Screen::Play;
+        return false;
+    }
+    audio::stopAll();
+    s.zeroMs = audio::positionMs();
+    app.play = std::move(s);
+    app.screen = Screen::Play;
+    return true;
+}
+
+void updatePlay(App& app) {
+    PlaySession& p = app.play;
+    if (!p.error.empty()) return;
+    p.nowMs = audio::positionMs() - p.zeroMs;
+
+    // Trigger every keysound whose time has arrived (BGM included).
+    while (p.cursor < p.chart.notes.size() && p.chart.notes[p.cursor].timeMs <= p.nowMs) {
+        const bms::Note& n = p.chart.notes[p.cursor];
+        if (n.wav > 0 && static_cast<size_t>(n.wav) < p.sounds.size()) {
+            const wav::Sample& sample = p.sounds[static_cast<size_t>(n.wav)];
+            if (sample.frames > 0) audio::trigger(&sample, 1.0f);
+        }
+        p.cursor++;
+    }
+}
+
+void renderPlay(App& app) {
+    PlaySession& p = app.play;
+    SDL_SetRenderDrawColor(app.renderer, 6, 8, 14, 255);
+    SDL_RenderClear(app.renderer);
+
+    const int fieldWidth = kLaneCount * kLaneWidth;
+    const int fieldLeft = (kWidth - fieldWidth) / 2;
+
+    drawRect(app.renderer, fieldLeft - 6, 72, fieldWidth + 12, kPlayfieldHeight + 72, 14, 18, 28);
+    for (int lane = 0; lane < kLaneCount; lane++) {
+        const int x = fieldLeft + lane * kLaneWidth;
+        if (lane == 5) drawRect(app.renderer, x, 72, kLaneWidth - 2, kJudgeLineY - 72, 24, 22, 44);
+        else drawRect(app.renderer, x, 72, kLaneWidth - 2, kJudgeLineY - 72, 18, 22, 34);
+        if (lane > 0) drawRect(app.renderer, x - 1, 72, 1, kJudgeLineY - 72, 40, 50, 78, 160);
+    }
+    drawRect(app.renderer, fieldLeft, kJudgeLineY, fieldWidth, 4, 255, 90, 120);
+
+    if (!p.error.empty()) {
+        font::drawText(app.renderer, fieldLeft, 200, 2, "PLAYBACK ERROR", 255, 120, 120);
+        font::drawText(app.renderer, fieldLeft, 250, 1, p.error, 255, 170, 170);
+    } else {
+        const double windowMs = static_cast<double>(kJudgeLineY - 72) / kPixelsPerMs;
+        for (const bms::Note& n : p.chart.notes) {
+            if (n.lane < 0) continue;
+            const double delta = n.timeMs - p.nowMs;
+            if (delta > windowMs) break;  // notes are sorted by time
+            if (delta < -200.0) continue;
+            const int lane = std::min(n.lane, kLaneCount - 1);
+            const int x = fieldLeft + lane * kLaneWidth + 6;
+            const int y = kJudgeLineY - static_cast<int>(delta * kPixelsPerMs) - 10;
+            if (y < 72 || y > kJudgeLineY + 8) continue;
+            Uint8 r = 120, g = 200, b = 255;
+            if (lane == 5) {
+                r = 255;
+                g = 140;
+                b = 120;
+            } else if (lane == 0 || lane == 6) {
+                r = 200;
+                g = 220;
+                b = 255;
+            }
+            drawRect(app.renderer, x, y, kLaneWidth - 14, 18, r, g, b);
+        }
+    }
+
+    drawHeader(app, p.chart.title.empty() ? "PLAY" : p.chart.title);
+    char hud[192];
+    std::snprintf(hud, sizeof hud, "%s / %s   VOICES %d   DROPPED %d",
+                  bms::formatTime(p.nowMs).c_str(), bms::formatTime(p.chart.lengthMs).c_str(),
+                  audio::activeVoices(), audio::droppedTriggers());
+    font::drawText(app.renderer, fieldLeft, 610, 1, hud, 150, 200, 230);
+    drawFooter(app, "B/PLUS: STOP   (AUTOPLAY)");
+}
+
+// -------------------------------------------------------------------- input
+
 void handleKey(App& app, SDL_Keycode key) {
-    if (key == SDLK_ESCAPE || key == SDLK_q) {
-        app.running = false;
+    if (key == SDLK_ESCAPE) {
+        if (app.screen == Screen::Play) stopPlay(app);
+        else if (app.screen == Screen::Info) app.screen = Screen::List;
+        else app.running = false;
         return;
     }
-    if (app.showInfo) {
-        if (key == SDLK_ESCAPE || key == SDLK_BACKSPACE) app.showInfo = false;
+    if (app.screen == Screen::Play) return;
+    if (app.screen == Screen::Info) {
+        if (key == SDLK_RETURN || key == SDLK_SPACE) startPlay(app);
+        else if (key == SDLK_b || key == SDLK_BACKSPACE) app.screen = Screen::List;
         return;
     }
     if (key == SDLK_UP) {
-        if (!app.entries.empty()) app.cursor = (app.cursor + static_cast<int>(app.entries.size()) - 1) %
-                                              static_cast<int>(app.entries.size());
+        if (!app.entries.empty())
+            app.cursor = (app.cursor + static_cast<int>(app.entries.size()) - 1) %
+                         static_cast<int>(app.entries.size());
     } else if (key == SDLK_DOWN) {
-        if (!app.entries.empty()) app.cursor = (app.cursor + 1) % static_cast<int>(app.entries.size());
+        if (!app.entries.empty())
+            app.cursor = (app.cursor + 1) % static_cast<int>(app.entries.size());
     } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
         openChart(app);
+    } else if (key == SDLK_q) {
+        app.running = false;
     }
 }
 
 void handlePadButton(App& app, Uint8 button) {
     app.lastButton = static_cast<int>(button);
-    if (app.showInfo) {
-        if (button == SDL_CONTROLLER_BUTTON_B) app.showInfo = false;
-        if (button == SDL_CONTROLLER_BUTTON_A) app.showInfo = false;
+
+    if (app.screen == Screen::Play) {
+        if (button == SDL_CONTROLLER_BUTTON_B || button == SDL_CONTROLLER_BUTTON_START) stopPlay(app);
         return;
     }
-    switch (button) {
-        case SDL_CONTROLLER_BUTTON_DPAD_UP:
-            if (!app.entries.empty())
-                app.cursor = (app.cursor + static_cast<int>(app.entries.size()) - 1) %
-                             static_cast<int>(app.entries.size());
-            break;
-        case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
-            if (!app.entries.empty())
-                app.cursor = (app.cursor + 1) % static_cast<int>(app.entries.size());
-            break;
-        case SDL_CONTROLLER_BUTTON_A:
-        case SDL_CONTROLLER_BUTTON_B:
-            // The label hint above should make A the confirm button, but the
-            // list screen has no other use for B, so accept it too: a wrong
-            // mapping still lets the player open a chart.
-            openChart(app);
-            break;
-        case SDL_CONTROLLER_BUTTON_START:
-            break;
-        default:
-            break;
+    if (app.screen == Screen::Info) {
+        if (button == SDL_CONTROLLER_BUTTON_A) startPlay(app);
+        else if (button == SDL_CONTROLLER_BUTTON_B) app.screen = Screen::List;
+        return;
+    }
+    if (button == SDL_CONTROLLER_BUTTON_DPAD_UP) {
+        if (!app.entries.empty())
+            app.cursor = (app.cursor + static_cast<int>(app.entries.size()) - 1) %
+                         static_cast<int>(app.entries.size());
+    } else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
+        if (!app.entries.empty())
+            app.cursor = (app.cursor + 1) % static_cast<int>(app.entries.size());
+    } else if (button == SDL_CONTROLLER_BUTTON_A || button == SDL_CONTROLLER_BUTTON_B) {
+        // A opens the chart; B is accepted too because the label hint may not
+        // apply on every SDL build.
+        openChart(app);
     }
 }
 
@@ -226,11 +356,10 @@ bool init(App& app, const std::string& root) {
     // opened and every character falls back to a placeholder box.
     romfsInit();
 #endif
-    // Nintendo controllers print A on the right and B at the bottom, the
-    // opposite of Xbox. Without this hint SDL maps by position, so pressing the
-    // button labelled A arrives as SDL_CONTROLLER_BUTTON_B. Use the labels.
+    // Nintendo controllers print A on the right and B at the bottom: map by
+    // label, not by position.
     SDL_SetHint("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "1");
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO) != 0) {
         std::printf("SDL_Init failed: %s\n", SDL_GetError());
         return false;
     }
@@ -247,6 +376,7 @@ bool init(App& app, const std::string& root) {
         return false;
     }
     font::init(app.renderer);
+
     for (int i = 0; i < SDL_NumJoysticks(); i++) {
         if (SDL_IsGameController(i)) {
             app.pad = SDL_GameControllerOpen(i);
@@ -263,7 +393,7 @@ bool init(App& app, const std::string& root) {
 
 int main(int argc, char** argv) {
     App app;
-    std::string root = (argc > 1) ? argv[1] : kChartsRoot;
+    const std::string root = (argc > 1) ? argv[1] : kChartsRoot;
     if (!init(app, root)) return 1;
 
     while (app.running) {
@@ -293,12 +423,23 @@ int main(int argc, char** argv) {
             }
         }
 
-        if (app.showInfo) renderInfo(app);
-        else renderList(app);
+        switch (app.screen) {
+            case Screen::List:
+                renderList(app);
+                break;
+            case Screen::Info:
+                renderInfo(app);
+                break;
+            case Screen::Play:
+                updatePlay(app);
+                renderPlay(app);
+                break;
+        }
         SDL_RenderPresent(app.renderer);
         SDL_Delay(8);
     }
 
+    audio::shutdown();
     if (app.pad) SDL_GameControllerClose(app.pad);
     if (app.renderer) SDL_DestroyRenderer(app.renderer);
     if (app.window) SDL_DestroyWindow(app.window);

@@ -1,0 +1,30 @@
+// SDL audio output + a tiny voice mixer.
+//
+// The song clock comes from the audio device: the callback counts the frames it
+// has produced, and the playfield reads its position from there, so notes move
+// on the audio timeline instead of on wall-clock time.
+#pragma once
+
+#include <cstddef>
+
+#include "wav.h"
+
+namespace audio {
+
+bool init();
+void shutdown();
+
+// Milliseconds of audio rendered so far (monotonic for the session).
+double positionMs();
+
+// Starts one-shot playback of `sample`. The sample must stay alive (and at a
+// stable address) for as long as it may play; SoundBank in the play screen owns
+// them.
+void trigger(const wav::Sample* sample, float gain = 1.0f);
+
+void setMasterVolume(float v);
+void stopAll();
+int activeVoices();
+int droppedTriggers();
+
+}  // namespace audio
