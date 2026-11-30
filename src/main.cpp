@@ -216,8 +216,13 @@ struct App {
         double phaseStart = 0.0;
         int targetScreen = -1;   // -1 leaves the current screen alone
         int banner = 0;          // 0 none, 1 clear, 2 fail, 3 new record
-        bool waitForPlay = false;  // hold until the loading screen turns into play
+        int kind = 0;            // 1 = plain fade, 2 = shutter (gates + banner)
+        bool waitForPlay = false;
     } transition;
+
+    // The play session is cleared before the screen leaves, so the renderer has
+    // to know not to touch it in the meantime.
+    bool playValid = false;
 
     // Result screen payload.
     struct Result {
@@ -540,19 +545,33 @@ void renderScanning(App& app) {
 constexpr double kGateInMs = 320.0;
 constexpr double kGateHoldMs = 700.0;
 constexpr double kGateOutMs = 320.0;
+constexpr double kFadeMs = 220.0;
 
 double nowMs() { return static_cast<double>(SDL_GetTicks()); }
 
-void startTransition(App& app, int targetScreen, int banner, bool waitForPlay) {
+// Shutters plus banner: used for the end-of-song states and for leaving the
+// result screen, where the extra flourish is welcome.
+void startShutter(App& app, int targetScreen, int banner) {
     App::Transition& t = app.transition;
+    t.kind = 2;
     t.phase = App::Transition::Phase::In;
     t.phaseStart = nowMs();
     t.targetScreen = targetScreen;
     t.banner = banner;
-    t.waitForPlay = waitForPlay;
+    t.waitForPlay = false;
 }
 
-// Gate offset for the current phase: 0 = fully closed, 1 = off screen.
+// Plain fade from black: the quiet transition for every other screen change.
+void fadeIn(App& app) {
+    App::Transition& t = app.transition;
+    t.kind = 1;
+    t.phase = App::Transition::Phase::In;
+    t.phaseStart = nowMs();
+    t.targetScreen = -1;
+    t.banner = 0;
+    t.waitForPlay = false;
+}
+
 double gateProgress(const App& app) {
     const App::Transition& t = app.transition;
     const double age = nowMs() - t.phaseStart;
@@ -573,32 +592,25 @@ void updateTransition(App& app) {
     if (t.phase == App::Transition::Phase::None) return;
     const double age = nowMs() - t.phaseStart;
 
+    if (t.kind == 1) {  // fade
+        if (t.phase == App::Transition::Phase::In && age >= kFadeMs)
+            t.phase = App::Transition::Phase::None;
+        return;
+    }
+
     if (t.phase == App::Transition::Phase::In && age >= kGateInMs) {
         if (t.targetScreen >= 0) app.screen = static_cast<Screen>(t.targetScreen);
         t.phase = (t.banner != 0) ? App::Transition::Phase::Hold : App::Transition::Phase::Out;
         t.phaseStart = nowMs();
-        if (t.waitForPlay) t.phase = App::Transition::Phase::Hold;
         return;
     }
-
-    if (t.phase == App::Transition::Phase::Hold) {
-        if (t.waitForPlay) {
-            // Stay shut while the song loads; opening happens when play begins.
-            if (app.screen == Screen::Loading) return;
-            t.phase = App::Transition::Phase::Out;
-            t.phaseStart = nowMs();
-            return;
-        }
-        if (age >= kGateHoldMs) {
-            t.phase = App::Transition::Phase::Out;
-            t.phaseStart = nowMs();
-        }
+    if (t.phase == App::Transition::Phase::Hold && age >= kGateHoldMs) {
+        t.phase = App::Transition::Phase::Out;
+        t.phaseStart = nowMs();
         return;
     }
-
     if (t.phase == App::Transition::Phase::Out && age >= kGateOutMs) {
         t.phase = App::Transition::Phase::None;
-        t.waitForPlay = false;
         t.banner = 0;
     }
 }
@@ -607,10 +619,18 @@ void renderTransition(App& app) {
     const App::Transition& t = app.transition;
     if (t.phase == App::Transition::Phase::None) return;
 
+    if (t.kind == 1) {
+        // Fade in from black.
+        const double age = nowMs() - t.phaseStart;
+        const double k = std::min(1.0, age / kFadeMs);
+        const Uint8 alpha = static_cast<Uint8>(255.0 * (1.0 - k));
+        drawRect(app.renderer, 0, 0, kWidth, kHeight, 0, 0, 0, alpha);
+        return;
+    }
+
     const double p = gateProgress(app);  // 1 = open, 0 = closed
     const int offset = static_cast<int>(p * kHeight);
 
-    // Gate 1 comes down from above, gate 2 rises from below.
     if (app.skin.loaded && app.skin.gateTop)
         skin::draw(app.renderer, app.skin.gateTop, skin::Rect{0, -offset, kWidth, kHeight});
     if (app.skin.loaded && app.skin.gateBottom)
@@ -620,7 +640,6 @@ void renderTransition(App& app) {
         drawRect(app.renderer, 0, offset, kWidth, kHeight, 8, 10, 18);
     }
 
-    // Banner fades in and out during the hold.
     if (t.banner != 0 && t.phase != App::Transition::Phase::In) {
         SDL_Texture* banner = nullptr;
         if (app.skin.loaded) {
@@ -629,9 +648,9 @@ void renderTransition(App& app) {
         }
         if (banner) {
             const double age = nowMs() - t.phaseStart;
-            const double fadeIn = std::min(1.0, age / 180.0);
-            const double fadeOut = std::min(1.0, std::max(0.0, (kGateHoldMs - age) / 180.0));
-            const Uint8 alpha = static_cast<Uint8>(255.0 * std::min(fadeIn, fadeOut));
+            const double fadeInK = std::min(1.0, age / 180.0);
+            const double fadeOutK = std::min(1.0, std::max(0.0, (kGateHoldMs - age) / 180.0));
+            const Uint8 alpha = static_cast<Uint8>(255.0 * std::min(fadeInK, fadeOutK));
             int tw = 0, th = 0;
             SDL_QueryTexture(banner, nullptr, nullptr, &tw, &th);
             if (tw > 0 && th > 0)
@@ -982,8 +1001,9 @@ void stopPlay(App& app) {
     audio::stopAll();
     bga::shutdown(app.bgaPlayer);
     app.play = PlaySession{};
+    app.playValid = false;
     // Leaving a song early shows the failure banner on the way out.
-    startTransition(app, static_cast<int>(Screen::List), 2, false);
+    startShutter(app, static_cast<int>(Screen::List), 2);
 }
 
 std::string fitText(const std::string& text, int scale, int maxWidth);
@@ -1117,8 +1137,10 @@ void stepLoad(App& app) {
         s.zeroMs = audio::positionMs();
     }
     app.play = std::move(s);
+    app.playValid = true;
     bga::load(app.bgaPlayer, app.play.chart);  // restart the BGA clock for the song
     app.screen = Screen::Play;
+    fadeIn(app);
 }
 
 void renderLoading(App& app) {
@@ -1287,15 +1309,17 @@ void finishPlay(App& app) {
     audio::stopAll();
     bga::shutdown(app.bgaPlayer);
     app.play = PlaySession{};
+    app.playValid = false;
 
     // The result screen appears behind the shutters, with the matching banner.
     int banner = 1;  // clear
     if (app.result.failed) banner = 2;
     else if (improved) banner = 3;  // new record outranks a plain clear
-    startTransition(app, static_cast<int>(Screen::Result), banner, false);
+    startShutter(app, static_cast<int>(Screen::Result), banner);
 }
 
 void updatePlay(App& app) {
+    if (!app.playValid) return;
     PlaySession& p = app.play;
     if (!p.error.empty()) return;
     p.nowMs = audio::positionMs() - p.zeroMs;
@@ -1370,7 +1394,8 @@ int laneWidthOf(int slot) { return (slot <= 0) ? kScratchWidth : kKeyWidth; }
 // How many lanes the play screen shows, which follows the key layout: a 5 key
 // chart has one scratch and five keys, not seven.
 int laneCountOf(const App& app) {
-    if (app.screen == Screen::Play || app.screen == Screen::Loading) return app.play.laneCount;
+    if (app.screen == Screen::Play || app.screen == Screen::Loading)
+        return app.play.laneCount > 0 ? app.play.laneCount : 8;
     switch (keymap::layoutOf(app.keys)) {
         case 5: return 6;
         case 10: return 10;
@@ -1758,6 +1783,7 @@ void drawJudgeAndCombo(App& app, int, int) {
 }
 
 void renderPlay(App& app) {
+    if (!app.playValid) return;
     PlaySession& p = app.play;
     SDL_SetRenderDrawColor(app.renderer, 6, 8, 14, 255);
     SDL_RenderClear(app.renderer);
@@ -1888,6 +1914,7 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
     }
     if (app.screen == Screen::Result) {
         app.screen = Screen::List;
+        fadeIn(app);
         return;
     }
     if (key == SDLK_UP) {
@@ -1991,7 +2018,6 @@ void handlePadButton(App& app, Uint8 button) {
         const bms::Song* song = currentSong(app);
         const int charts = song ? static_cast<int>(song->charts.size()) : 0;
         if (button == g_menu.confirm) {
-            startTransition(app, -1, 0, true);
             beginLoad(app);
         } else if (button == SDL_CONTROLLER_BUTTON_DPAD_UP && charts > 0) {
             app.chartCursor = (app.chartCursor + charts - 1) % charts;
@@ -2018,6 +2044,7 @@ void handlePadButton(App& app, Uint8 button) {
     }
     if (app.screen == Screen::Result) {
         app.screen = Screen::List;
+        fadeIn(app);
         return;
     }
     if (button == SDL_CONTROLLER_BUTTON_DPAD_UP) {
