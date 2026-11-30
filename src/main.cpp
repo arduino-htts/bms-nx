@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <fstream>
 
+#include <dirent.h>
 #include <sys/stat.h>
 #include <string>
 #include <vector>
@@ -463,6 +464,19 @@ int laneOffset(int slot) {
 
 int laneWidthOf(int slot) { return (slot <= 0) ? kScratchWidth : kKeyWidth; }
 
+// How many lanes the play screen shows, which follows the key layout: a 5 key
+// chart has one scratch and five keys, not seven.
+int laneCountOf(const App& app) {
+    switch (app.keys.layout) {
+        case 5: return 6;
+        case 10: return 10;
+        case 14: return 16;
+        default: return 8;
+    }
+}
+
+int keyCountOf(const App& app) { return laneCountOf(app) - 1; }
+
 // One 8 lane field (scratch + 7 keys). `laneBase` is 0 for 1P, 8 for 2P.
 void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) {
     const skin::Skin& sk = app.skin;
@@ -470,14 +484,15 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     const int judgeY = textured ? sk.judgeY : kJudgeLineY;
     const int laneY = textured ? sk.laneY : 0;
     const int laneH = textured ? sk.laneH : judgeY;
+    const int lanes = laneCountOf(app);
     auto skinLaneX = [&](int slot) -> int {
         return (slot <= 0) ? left : (left + sk.scratchWidth + (slot - 1) * sk.laneWidth);
     };
     auto skinLaneW = [&](int slot) -> int {
         return (slot <= 0) ? sk.scratchWidth : sk.laneWidth;
     };
-    const int fieldWidth =
-        textured ? (sk.scratchWidth + 7 * sk.laneWidth) : kFieldWidth;
+    const int fieldWidth = textured ? (sk.scratchWidth + (lanes - 1) * sk.laneWidth)
+                                    : (kScratchWidth + (lanes - 1) * kKeyWidth);
     PlaySession& p = app.play;
 
     skin::Rect panelRect = sk.panelRect;
@@ -492,7 +507,7 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         drawRect(app.renderer, left, laneY, fieldWidth, laneH, 12, 15, 24);
     }
 
-    for (int slot = 0; slot < 8; slot++) {
+    for (int slot = 0; slot < lanes; slot++) {
         const int x = (textured ? skinLaneX(slot) : (left + laneOffset(slot))) +
                       (textured ? sk.laneInset : 0);
         const int w = (textured ? (skinLaneW(slot) - sk.laneGap) : laneWidthOf(slot)) -
@@ -500,13 +515,14 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
 
         if (textured && sk.lane[slot]) {
             skin::draw(app.renderer, sk.lane[slot], skin::Rect{x, laneY, w, laneH});
-        } else if (slot == 0) {
-            // Scratch column, slightly lighter so it reads as a separate lane.
-            drawRect(app.renderer, x, laneY, w, laneH, 30, 26, 46);
-        } else {
-            drawRect(app.renderer, x, laneY, w, laneH, 18, 22, 34);
+        } else if (!(textured && sk.lane[slot])) {
+            if (slot == 0) drawRect(app.renderer, x, laneY, w, laneH, 30, 26, 46);
+            else drawRect(app.renderer, x, laneY, w, laneH, 18, 22, 34);
         }
-        if (slot > 0) drawRect(app.renderer, x - 1, laneY, 1, laneH, 40, 50, 78, 160);
+        // Procedural separators only when the lane has no art of its own;
+        // otherwise they read as a second tint over the texture.
+        if (slot > 0 && !(textured && sk.lane[slot]))
+            drawRect(app.renderer, x - 1, laneY, 1, laneH, 40, 50, 78, 160);
 
         const int lane = laneBase + slot;
         const double since = nowMs - p.laneHitMs[lane];
@@ -533,17 +549,18 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     // A decorative panel can sit above the rails, under the notes.
     if (textured && sk.panel && sk.panelLayer == 1) skin::draw(app.renderer, sk.panel, panelRect);
 
-    drawRect(app.renderer, left, judgeY, fieldWidth, 4, 255, 90, 120);
+    if (!textured) drawRect(app.renderer, left, judgeY, fieldWidth, 4, 255, 90, 120);
 
     for (size_t idx = 0; idx < p.chart.notes.size(); idx++) {
         const bms::Note& n = p.chart.notes[idx];
-        if (n.lane < laneBase || n.lane >= laneBase + 8) continue;
+        if (n.lane < laneBase || n.lane >= laneBase + lanes) continue;
         const double delta = n.timeMs - nowMs;
         if (delta > windowMs) break;  // notes are sorted by time
         if (delta < -200.0) continue;
         if (p.judged.size() == p.chart.notes.size() && p.judged[idx]) continue;
 
         const int slot = n.lane - laneBase;
+        if (slot < 0 || slot >= lanes) continue;
         const int x = textured ? skinLaneX(slot) : (left + laneOffset(slot));
         const int laneW = textured ? skinLaneW(slot) : laneWidthOf(slot);
         const int w = textured ? (laneW - 8) : (laneW - 6);
@@ -611,7 +628,21 @@ int fieldLeftOf(App& app) {
 }
 
 int fieldWidthOf(App& app) {
-    return app.skin.loaded ? (app.skin.scratchWidth + 7 * app.skin.laneWidth) : kFieldWidth;
+    if (app.skin.loaded)
+        return app.skin.scratchWidth + (laneCountOf(app) - 1) * app.skin.laneWidth;
+    return kScratchWidth + keyCountOf(app) * kKeyWidth;
+}
+
+// Truncates with an ellipsis so long titles cannot spill out of the panel.
+std::string fitText(const std::string& text, int scale, int maxWidth) {
+    if (maxWidth <= 0 || font::textWidth(text, scale) <= maxWidth) return text;
+    std::string out;
+    for (char c : text) {
+        std::string probe = out + c;
+        if (font::textWidth(probe + "...", scale) > maxWidth) break;
+        out = probe;
+    }
+    return out.empty() ? std::string() : out + "...";
 }
 
 void drawJudgeAndCombo(App& app, int fieldLeft, int fieldWidth) {
@@ -773,16 +804,20 @@ void renderPlay(App& app) {
         drawRect(app.renderer, 0, hudY, kWidth, kHeight - hudY, 10, 12, 20);
 
     // Info bar: title / subtitle on the left, artist / sub-artist on the right.
-    font::drawText(app.renderer, fieldL + 8, hudY + 8, 2,
-                   p.chart.title.empty() ? std::string("PLAY") : p.chart.title, 235, 240, 255);
+    // Everything is clipped to the panel so it cannot overlap the playfield.
+    const int textMax = fieldW - 16;
+    const std::string title =
+        fitText(p.chart.title.empty() ? std::string("PLAY") : p.chart.title, 1, textMax);
+    font::drawText(app.renderer, fieldL + 8, hudY + 8, 1, title, 235, 240, 255);
     if (!p.chart.subtitle.empty())
-        font::drawText(app.renderer, fieldL + 8, hudY + 44, 1, p.chart.subtitle, 170, 190, 220);
+        font::drawText(app.renderer, fieldL + 8, hudY + 28, 1, fitText(p.chart.subtitle, 1, textMax),
+                       170, 190, 220);
     if (!p.chart.artist.empty())
-        font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 10, 1, font::Align::Right,
-                              p.chart.artist, 150, 175, 210);
+        font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 8, 1, font::Align::Right,
+                              fitText(p.chart.artist, 1, textMax / 2), 150, 175, 210);
     if (!p.chart.subartist.empty())
-        font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 44, 1, font::Align::Right,
-                              p.chart.subartist, 130, 150, 190);
+        font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 28, 1, font::Align::Right,
+                              fitText(p.chart.subartist, 1, textMax / 2), 130, 150, 190);
 
     drawJudgeAndCombo(app, fieldLeftOf(app), fieldWidthOf(app));
 
@@ -792,18 +827,18 @@ void renderPlay(App& app) {
 
     char line[128];
     std::snprintf(line, sizeof line, "SCORE %d", p.exScore * 1000 / total);
+    font::drawText(app.renderer, fieldL + 8, hudY + 52, 1, line, 120, 200, 240);
+    std::snprintf(line, sizeof line, "ACC %.2f%%", accuracy);
     font::drawText(app.renderer, fieldL + 8, hudY + 72, 1, line, 120, 200, 240);
-    std::snprintf(line, sizeof line, "ACCURACY %.2f%%", accuracy);
-    font::drawText(app.renderer, fieldL + 8, hudY + 96, 1, line, 120, 200, 240);
 
     std::snprintf(line, sizeof line, "PG %d  GR %d  GD %d  BD %d  PR %d  %s", p.counts[0],
                   p.counts[1], p.counts[2], p.counts[3], p.counts[4],
                   p.autoplay ? "AUTO" : "PLAY");
-    font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 72, 1, font::Align::Right, line,
+    font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 52, 1, font::Align::Right, line,
                           130, 160, 200);
     std::snprintf(line, sizeof line, "%s / %s", bms::formatTime(p.nowMs).c_str(),
                   bms::formatTime(p.chart.lengthMs).c_str());
-    font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 96, 1, font::Align::Right, line,
+    font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 72, 1, font::Align::Right, line,
                           130, 160, 200);
 
     drawFooter(app, p.autoplay ? "B/PLUS: STOP   MINUS: PLAY MODE" : "B/PLUS: STOP   MINUS: AUTOPLAY");
@@ -986,34 +1021,41 @@ bool init(App& app, const std::string& root) {
     }
 
 #ifdef __SWITCH__
-    // The bundled default skin lives in romfs; copy it to the SD card once so it
-    // can be edited there.
+    // The bundled default skin lives in romfs; copy every file of it to the SD
+    // card once so it can be edited there. Enumerating the directory means new
+    // assets (per-lane notes, split judgement images...) ship without a code
+    // change.
     {
-        static const char* kFiles[] = {"skin.ini", "panel.png", "lane.png", "lane_scratch.png",
-                                       "note.png", "note_scratch.png", "note_glow.png", "beam.png",
-                                       "explosion.png", "judge.png", "combo.png"};
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);
         } else {
             mkdir("sdmc:/switch/bms-nx/skins", 0777);
             mkdir(target.c_str(), 0777);
-            for (const char* file : kFiles) {
-                const std::string from = std::string("romfs:/skins/default/") + file;
-                const std::string to = target + file;
-                FILE* src = std::fopen(from.c_str(), "rb");
-                if (!src) continue;
-                FILE* dst = std::fopen(to.c_str(), "wb");
-                if (dst) {
-                    char buffer[4096];
-                    size_t n = 0;
-                    while ((n = std::fread(buffer, 1, sizeof buffer, src)) > 0)
-                        std::fwrite(buffer, 1, n, dst);
-                    std::fclose(dst);
+            int copied = 0;
+            if (DIR* dir = opendir("romfs:/skins/default")) {
+                while (struct dirent* entry = readdir(dir)) {
+                    const std::string name = entry->d_name;
+                    if (name == "." || name == "..") continue;
+                    const std::string from = "romfs:/skins/default/" + name;
+                    struct stat info{};
+                    if (stat(from.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) continue;
+                    FILE* src = std::fopen(from.c_str(), "rb");
+                    if (!src) continue;
+                    FILE* dst = std::fopen((target + name).c_str(), "wb");
+                    if (dst) {
+                        char buffer[4096];
+                        size_t n = 0;
+                        while ((n = std::fread(buffer, 1, sizeof buffer, src)) > 0)
+                            std::fwrite(buffer, 1, n, dst);
+                        std::fclose(dst);
+                        copied++;
+                    }
+                    std::fclose(src);
                 }
-                std::fclose(src);
+                closedir(dir);
             }
-            std::printf("skin: copied the bundled default skin to the SD card\n");
+            std::printf("skin: copied %d bundled files to the SD card\n", copied);
         }
     }
 

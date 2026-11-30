@@ -63,7 +63,7 @@ Map defaults() {
             m.axisDirs[i][j] = 0;
         }
     }
-    m.padLabels = 0;
+    m.padLabels = 1;
     m.layout = 7;
 
     // 1P, LR2/IIDX style, with the scratch reachable from either shift.

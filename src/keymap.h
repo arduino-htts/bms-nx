@@ -31,8 +31,8 @@ struct Map {
     int axisDirs[kLanes][2];
     int axisCount[kLanes];
 
-    // 1 = SDL indices follow the printed labels, 0 = positional (SDL default on
-    // Nintendo pads). A mismatch here is what makes a pad feel "reversed".
+    // 1 = SDL indices follow the printed labels (what Switch reports), 0 =
+    // positional. A mismatch here is what makes a pad feel "reversed".
     int padLabels;
     // 5 / 7 / 10 / 14: how many lanes the config screen edits.
     int layout;
