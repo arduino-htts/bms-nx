@@ -41,7 +41,11 @@ bool load(const std::string& path, std::vector<Entry>& out) {
 
     std::string line;
     std::getline(f, line);
-    if (line.rfind("bms-nx-library 1", 0) != 0) return false;
+    // "bms-nx-library <version>"; an older version means the derived titles may
+    // be wrong, so it is treated as a miss and rebuilt.
+    const std::string prefix = "bms-nx-library ";
+    if (line.rfind(prefix, 0) != 0) return false;
+    if (std::atoi(line.c_str() + prefix.size()) < kCacheVersion) return false;
 
     out.clear();
     while (std::getline(f, line)) {
@@ -66,7 +70,7 @@ bool load(const std::string& path, std::vector<Entry>& out) {
 bool save(const std::string& path, const std::vector<Entry>& entries) {
     std::ofstream f(path, std::ios::trunc);
     if (!f) return false;
-    f << "bms-nx-library 1\n";
+    f << "bms-nx-library " << kCacheVersion << "\n";
     for (const Entry& e : entries) {
         f << "p=" << escape(e.path) << "\tm=" << e.mtime << "\ts=" << e.size
           << "\tt=" << escape(e.title) << "\ta=" << escape(e.artist)

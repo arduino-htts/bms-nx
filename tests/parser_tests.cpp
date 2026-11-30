@@ -4,6 +4,7 @@
 // Measure numbering follows the BMS spec: the first measure is 000, so a chart
 // whose first data line is "#00111" starts one measure (4 beats) in.
 #include <cmath>
+#include <fstream>
 #include <cstdio>
 #ifdef _WIN32
 #include <direct.h>
@@ -19,6 +20,7 @@
 #include "../src/encoding.h"
 #include "../src/judge.h"
 #include "../src/keymap.h"
+#include "../src/songdb.h"
 #include "../src/wav.h"
 
 namespace {
@@ -527,6 +529,45 @@ void testBgaAndTextHeaders() {
           std::to_string(c.scoredNoteCount));
 }
 
+
+// The cache must round-trip and must be rejected when its rule version is old.
+void testLibraryCache() {
+    const char* path = "library_test.dat";
+    std::vector<songdb::Entry> entries;
+    songdb::Entry e;
+    e.path = "song/a.bms";
+    e.mtime = 12345;
+    e.size = 678;
+    e.title = "A Song";
+    e.artist = "Someone";
+    e.stageFile = "jacket.png";
+    e.difficulty = 3;
+    e.level = 11;
+    entries.push_back(e);
+
+    check(songdb::save(path, entries), "library cache saves");
+
+    std::vector<songdb::Entry> loaded;
+    check(songdb::load(path, loaded), "library cache loads");
+    check(loaded.size() == 1, "one row survives", std::to_string(loaded.size()));
+    if (!loaded.empty()) {
+        check(loaded[0].path == "song/a.bms" && loaded[0].level == 11 &&
+                  loaded[0].title == "A Song" && loaded[0].difficulty == 3,
+              "row fields survive");
+    }
+
+    // An older header means the derived titles cannot be trusted.
+    std::remove(path);
+    {
+        std::ofstream f(path);
+        f << "bms-nx-library 1\\n";
+        f.close();
+    }
+    std::vector<songdb::Entry> old;
+    check(!songdb::load(path, old), "old cache version is rejected");
+    std::remove(path);
+}
+
 }  // namespace
 
 int main() {
@@ -548,6 +589,7 @@ int main() {
     testBase36WavIds();
     testJudgementWindows();
     testBgaAndTextHeaders();
+    testLibraryCache();
     testKeymapRoundTrip();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
