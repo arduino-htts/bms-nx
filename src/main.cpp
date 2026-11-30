@@ -1358,34 +1358,6 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     }
     // A decorative panel can sit above the rails, under the notes.
     if (textured && sk.panel && sk.panelLayer == 1) skin::draw(app.renderer, sk.panel, panelRect);
-    // FADE: a mask that hides notes as they reach the judge line. It sits above
-    // the notes but below the judgement text and the hit effects, and its bottom
-    // edge stops at the judge line so the line stays visible.
-    if (app.randomMode >= 4 && textured && sk.fadeTex) {
-        int tw = 0, th = 0;
-        SDL_QueryTexture(sk.fadeTex, nullptr, nullptr, &tw, &th);
-        if (th > 0) {
-            // 4..6 mask the judge line (FAD1 own height, FAD2 half again, FADE half
-            // the lane); 7..9 are the same sizes mirrored to the top of the lane,
-            // which reads as notes fading in.
-            const int level = (app.randomMode - 4) % 3;
-            int fadeH = th;
-            if (level == 1) fadeH = th * 3 / 2;
-            else if (level == 2) fadeH = laneH / 2;
-            if (fadeH > laneH) fadeH = laneH;
-
-            if (app.randomMode <= 6) {
-                skin::draw(app.renderer, sk.fadeTex,
-                           skin::Rect{left + railOffset, judgeY - fadeH, railWidth, fadeH});
-            } else {
-                skin::drawFlipped(app.renderer, sk.fadeTex,
-                                  skin::Rect{left + railOffset, laneY, railWidth, fadeH});
-            }
-        }
-    }
-
-
-
     if (textured && sk.judgeLine) {
         int tw = 0, th = 0;
         SDL_QueryTexture(sk.judgeLine, nullptr, nullptr, &tw, &th);
@@ -1444,6 +1416,35 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
             drawRect(app.renderer, nx, y, w, noteH, r, g, b);
         }
     }
+
+    // FADE: a mask that hides notes as they reach the judge line. It sits above
+    // the notes but below the judgement text and the hit effects, and its bottom
+    // edge stops at the judge line so the line stays visible.
+    if (app.randomMode >= 4 && textured && sk.fadeTex) {
+        int tw = 0, th = 0;
+        SDL_QueryTexture(sk.fadeTex, nullptr, nullptr, &tw, &th);
+        if (th > 0) {
+            // 4..6 mask the judge line (FAD1 own height, FAD2 half again, FADE half
+            // the lane); 7..9 are the same sizes mirrored to the top of the lane,
+            // which reads as notes fading in.
+            const int level = (app.randomMode - 4) % 3;
+            int fadeH = th;
+            if (level == 1) fadeH = th * 3 / 2;
+            else if (level == 2) fadeH = laneH / 2;
+            if (fadeH > laneH) fadeH = laneH;
+
+            if (app.randomMode <= 6) {
+                skin::draw(app.renderer, sk.fadeTex,
+                           skin::Rect{left + railOffset, judgeY - fadeH, railWidth, fadeH});
+            } else {
+                skin::drawFlipped(app.renderer, sk.fadeTex,
+                                  skin::Rect{left + railOffset, laneY, railWidth, fadeH});
+            }
+        }
+    }
+
+
+
 }
 
 // Hue (0-360) to RGB, used for the IIDX-style perfect flash.
