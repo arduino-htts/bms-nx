@@ -593,6 +593,28 @@ void testScrollChannel() {
     std::remove(path);
 }
 
+
+// Channel 09 freezes the chart; the duration comes from #STOPxx.
+void testStopChannel() {
+    const char* path = "stop_test.bms";
+    std::ofstream f(path);
+    f << "#TITLE Stop\n#BPM 120\n#STOP01 48\n#WAV01 stop.wav\n";
+    f << "#00111:0100\n";
+    f << "#00209:0100\n";
+    f.close();
+
+    bms::Chart chart;
+    std::string err;
+    check(bms::parseFile(path, chart, err), "stop chart parses");
+    check(chart.stops.size() == 1, "stop recorded", std::to_string(chart.stops.size()));
+    if (!chart.stops.empty()) {
+        // 48/192 of a measure at 120 BPM = 1/4 of 2000 ms = 500 ms.
+        const double d = chart.stops[0].durationMs;
+        check(d > 495.0 && d < 505.0, "stop duration in ms", std::to_string(d));
+    }
+    std::remove(path);
+}
+
 }  // namespace
 
 int main() {
@@ -616,6 +638,7 @@ int main() {
     testBgaAndTextHeaders();
     testLibraryCache();
     testScrollChannel();
+    testStopChannel();
     testKeymapRoundTrip();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

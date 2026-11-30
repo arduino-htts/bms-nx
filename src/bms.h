@@ -55,6 +55,13 @@ struct Chart {
         double factor = 1.0;
     };
     std::vector<ScrollChange> scrollChanges;  // sorted by timeMs
+
+    // #STOPxx on channel 09: the chart freezes for that long, then continues.
+    struct StopEvent {
+        double timeMs = 0.0;      // where the freeze starts
+        double durationMs = 0.0;  // how long it lasts
+    };
+    std::vector<StopEvent> stops;  // sorted by timeMs
     std::vector<std::string> wavPaths;   // index 0 unused, 1-based like #WAVxx
 
     // BGA: #BMPxx definitions plus the channel 04 events that select them.

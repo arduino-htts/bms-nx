@@ -129,6 +129,10 @@ struct PlaySession {
     std::vector<double> scrollTimes;
     std::vector<double> scrollCum;      // travel up to each change
     std::vector<double> scrollFactors;  // factor in force from that change
+
+    // #STOP: the chart clock freezes for a while at each of these points.
+    std::vector<std::pair<double, double>> stopWindows;  // {wall start, duration}
+    double stopOffsetMs = 0.0;                           // total frozen so far
     // Where each lane was drawn this frame, so effects can be painted on top.
     int laneScreenX[bms::kLaneCount] = {0};
     int laneScreenW[bms::kLaneCount] = {0};
@@ -1328,6 +1332,16 @@ void stepLoad(App& app) {
     s.judged.assign(s.chart.notes.size(), 0);
     s.soundPlayed.assign(s.chart.notes.size(), 0);
 
+    // Stops are turned into wall-clock windows so the freezing can be applied
+    // frame by frame without touching the chart data.
+    {
+        double accumulated = 0.0;
+        for (const bms::Chart::StopEvent& stop : s.chart.stops) {
+            s.stopWindows.emplace_back(stop.timeMs + accumulated, stop.durationMs);
+            accumulated += stop.durationMs;
+        }
+    }
+
     // Build the cumulative speed curve once; playback only evaluates it.
     {
         double cum = 0.0;
@@ -1561,7 +1575,14 @@ void updatePlay(App& app) {
     if (!app.playValid) return;
     PlaySession& p = app.play;
     if (!p.error.empty()) return;
-    p.nowMs = audio::positionMs() - p.zeroMs;
+    {
+        const double wall = audio::positionMs() - p.zeroMs;
+        double frozen = 0.0;
+        for (const auto& window : p.stopWindows)
+            if (wall >= window.first) frozen += window.second;
+        p.stopOffsetMs = frozen;
+        p.nowMs = wall - frozen;
+    }
 
     // Running out of gauge ends the song immediately.
     if (p.failed) {

@@ -245,8 +245,8 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
         } else if (cmd.rfind("BPM", 0) == 0 && cmd.size() > 3) {
             const int index = static_cast<int>(pairValue(cmd.c_str() + 3, 36));
             if (index > 0) bpmByIndex[index] = std::atof(arg.c_str());
-        } else if (cmd.rfind("STOP", 0) == 0 && cmd.size() > 3) {
-            const int index = static_cast<int>(pairValue(cmd.c_str() + 3, 36));
+        } else if (cmd.rfind("STOP", 0) == 0 && cmd.size() > 4) {
+            const int index = static_cast<int>(pairValue(cmd.c_str() + 4, 36));
             if (index > 0) stopByIndex[index] = std::atof(arg.c_str());
         } else if (cmd.rfind("SCROLL", 0) == 0 && cmd.size() > 6) {
             // #SCROLLxx: multiplier applied by channel SC objects.
@@ -388,6 +388,34 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
             }
 
             bool bgm = (ch == "01");
+            // Channel 09 freezes the chart for a while (#STOPxx, in 1/192 of a
+            // measure). The duration depends on the BPM in force at that point.
+            if (ch == "09") {
+                const size_t pairs = rl.data.size() / 2;
+                for (size_t i = 0; i < pairs; i++) {
+                    const int value = pairValue(rl.data.c_str() + i * 2, out.base);
+                    if (value == 0) continue;
+                    const auto it = stopByIndex.find(value);
+                    if (it == stopByIndex.end()) continue;
+                    const double frac = static_cast<double>(i) / static_cast<double>(pairs);
+                    const double timeMs = timeAt(m, frac);
+                    // BPM in force here: the last change inside this measure,
+                    // otherwise the chart's initial tempo.
+                    double bpmHere = out.bpm;
+                    const auto measure = measures.find(rl.measure);
+                    if (measure != measures.end()) {
+                        for (const auto& ev : measure->second.bpmEvents)
+                            if (ev.first <= frac) bpmHere = ev.second;
+                    }
+                    Chart::StopEvent stop;
+                    stop.timeMs = timeMs;
+                    // 192 units per measure, a measure is 4 beats, a beat is 60000/bpm.
+                    stop.durationMs = it->second * (4.0 * 60000.0 / bpmHere) / 192.0;
+                    out.stops.push_back(stop);
+                }
+                continue;
+            }
+
             // Scroll speed channels: SC (with #SCROLLxx) and the legacy SP
             // (with #SPEEDxx). They never move a note in time, only in space.
             if (ch == "SC" || ch == "SP") {
@@ -453,6 +481,11 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
         }
         out.notes.swap(kept);
     }
+    std::stable_sort(out.stops.begin(), out.stops.end(),
+                     [](const Chart::StopEvent& a, const Chart::StopEvent& b) {
+                         return a.timeMs < b.timeMs;
+                     });
+
     std::stable_sort(out.scrollChanges.begin(), out.scrollChanges.end(),
                      [](const Chart::ScrollChange& a, const Chart::ScrollChange& b) {
                          return a.timeMs < b.timeMs;
