@@ -24,6 +24,17 @@ struct Player {
     size_t cursor = 0;             // next event index
     SDL_Texture* current = nullptr;
     int currentBmp = -1;
+
+    // MPEG-1 videos (#BMP pointing at a .mpg), decoded with pl_mpeg. `video`
+    // stays a void* so the header does not have to include pl_mpeg.
+    void* video = nullptr;
+    SDL_Texture* videoTexture = nullptr;
+    unsigned char* videoPixels = nullptr;
+    int videoWidth = 0;
+    int videoHeight = 0;
+    double videoStartMs = 0.0;
+    double videoPts = 0.0;
+    bool videoActive = false;
 };
 
 void init(Player& player, SDL_Renderer* renderer);

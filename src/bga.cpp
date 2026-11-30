@@ -3,8 +3,11 @@
 #include <SDL2/SDL.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 
+#include "../vendor/pl_mpeg.h"
 #include "../vendor/stb_image.h"
 
 namespace bga {
@@ -26,13 +29,89 @@ SDL_Texture* loadTexture(SDL_Renderer* renderer, const std::string& path) {
     return tex;
 }
 
+bool isVideoPath(const std::string& path) {
+    if (path.size() < 4) return false;
+    std::string ext;
+    for (size_t i = path.size() - 4; i < path.size(); i++)
+        ext += static_cast<char>(std::tolower(static_cast<unsigned char>(path[i])));
+    return ext == ".mpg" || ext == ".mpeg";
+}
+
 std::string resolveImage(const bms::Chart& chart, const std::string& declared) {
     return bms::resolveKeysound(chart, declared);  // same case-insensitive lookup
 }
 
-SDL_Texture* textureFor(Player& player, int bmp) {
+void stopVideo(Player& player) {
+    if (player.videoTexture) {
+        SDL_DestroyTexture(player.videoTexture);
+        player.videoTexture = nullptr;
+    }
+    if (player.videoPixels) {
+        std::free(player.videoPixels);
+        player.videoPixels = nullptr;
+    }
+    if (player.video) {
+        plm_destroy(static_cast<plm_t*>(player.video));
+        player.video = nullptr;
+    }
+    player.videoActive = false;
+    player.videoPts = 0.0;
+}
+
+bool startVideo(Player& player, const std::string& path, double startMs) {
+    stopVideo(player);
+    plm_t* plm = plm_create_with_filename(path.c_str());
+    if (!plm) return false;
+    if (!plm_has_headers(plm) || plm_get_num_video_streams(plm) == 0) {
+        plm_destroy(plm);
+        return false;
+    }
+    const int w = static_cast<int>(plm_get_width(plm));
+    const int h = static_cast<int>(plm_get_height(plm));
+    if (w <= 0 || h <= 0) {
+        plm_destroy(plm);
+        return false;
+    }
+    SDL_Texture* tex = SDL_CreateTexture(player.renderer, SDL_PIXELFORMAT_RGBA32,
+                                         SDL_TEXTUREACCESS_STREAMING, w, h);
+    if (!tex) {
+        plm_destroy(plm);
+        return false;
+    }
+    player.video = plm;
+    player.videoTexture = tex;
+    player.videoWidth = w;
+    player.videoHeight = h;
+    player.videoPixels = static_cast<unsigned char*>(std::malloc(static_cast<size_t>(w) * h * 4));
+    player.videoStartMs = startMs;
+    player.videoPts = 0.0;
+    player.videoActive = player.videoPixels != nullptr;
+    std::printf("bga: video %s (%dx%d, %.1fs)\n", path.c_str(), w, h, plm_get_duration(plm));
+    return player.videoActive;
+}
+
+// Decodes until the newest frame reaches the chart clock, then uploads it.
+// The guard keeps a stalled video from spinning.
+void pumpVideo(Player& player, double nowMs) {
+    if (!player.videoActive || !player.video || !player.videoTexture) return;
+    plm_t* plm = static_cast<plm_t*>(player.video);
+    const double targetSeconds = (nowMs - player.videoStartMs) / 1000.0;
+
+    plm_frame_t* latest = nullptr;
+    for (int guard = 0; guard < 240; guard++) {
+        plm_frame_t* frame = plm_decode_video(plm);
+        if (!frame) break;
+        latest = frame;
+        if (frame->time >= targetSeconds) break;
+    }
+    if (!latest) return;
+    player.videoPts = latest->time;
+    plm_frame_to_rgba(latest, player.videoPixels, player.videoWidth * 4);
+    SDL_UpdateTexture(player.videoTexture, nullptr, player.videoPixels, player.videoWidth * 4);
+}
+
+SDL_Texture* textureFor(Player& player, int bmp, double nowMs) {
     if (!player.chart || bmp <= 0) return nullptr;
-    if (bmp == player.currentBmp) return player.current;
     const size_t index = static_cast<size_t>(bmp);
     if (index >= player.chart->bmpPaths.size()) return nullptr;
     const std::string& declared = player.chart->bmpPaths[index];
@@ -40,6 +119,18 @@ SDL_Texture* textureFor(Player& player, int bmp) {
     const std::string path = resolveImage(*player.chart, declared);
     if (path.empty()) return nullptr;
 
+    if (isVideoPath(path)) {
+        if (player.currentBmp != bmp || !player.videoActive) {
+            player.currentBmp = bmp;
+            player.current = nullptr;
+            if (!startVideo(player, path, nowMs))
+                std::printf("bga: cannot decode %s\n", path.c_str());
+        }
+        return nullptr;  // drawn from videoTexture
+    }
+
+    stopVideo(player);
+    if (player.currentBmp == bmp && player.current) return player.current;
     auto it = player.cache.find(path);
     if (it != player.cache.end()) {
         player.current = it->second;
@@ -70,7 +161,7 @@ void load(Player& player, const bms::Chart& chart) {
 
     if (!chart.stageFile.empty()) {
         const std::string path = resolveImage(chart, chart.stageFile);
-        if (!path.empty()) player.stage = loadTexture(player.renderer, path);
+        if (!path.empty() && !isVideoPath(path)) player.stage = loadTexture(player.renderer, path);
     }
     std::printf("bga: %d events, %d images defined, jacket %s\n",
                 static_cast<int>(chart.bgaEvents.size()), static_cast<int>(chart.bmpPaths.size()),
@@ -82,13 +173,16 @@ void update(Player& player, double nowMs) {
     const auto& events = player.chart->bgaEvents;
     while (player.cursor < events.size() && events[player.cursor].timeMs <= nowMs) {
         const int bmp = events[player.cursor].bmp;
+        const double at = events[player.cursor].timeMs;
         player.cursor++;
-        if (bmp > 0) textureFor(player, bmp);
+        if (bmp > 0) textureFor(player, bmp, at);
     }
+    pumpVideo(player, nowMs);
 }
 
 void draw(Player& player, int x, int y, int w, int h) {
-    SDL_Texture* tex = player.current ? player.current : player.stage;
+    SDL_Texture* tex = player.videoActive ? player.videoTexture : player.current;
+    if (!tex) tex = player.stage;
     if (!tex) return;
     int tw = 0, th = 0;
     SDL_QueryTexture(tex, nullptr, nullptr, &tw, &th);
@@ -101,6 +195,7 @@ void draw(Player& player, int x, int y, int w, int h) {
 }
 
 void shutdown(Player& player) {
+    stopVideo(player);
     for (auto& kv : player.cache)
         if (kv.second) SDL_DestroyTexture(kv.second);
     player.cache.clear();

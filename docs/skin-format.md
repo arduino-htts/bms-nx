@@ -158,6 +158,17 @@ judge_style = iidx   ; 或 ez2
 - 每次判定**颜色闪白**（160 ms 内从白色回落到本色）；
 - 打出 PGREAT 时判定字**彩虹循环**（约 900 ms）。
 
+### 5key 遮挡板 `lane_cover.png`
+
+`layout = 5` 时只画皿 + 5 键，剩下的宽度用这张图盖住（可选）：
+
+```ini
+[textures]
+lane_cover = lane_cover.png
+```
+
+不提供就留空。画的时候宽度按 **2 条键轨（88px）**、高度 `lane_h` 来。
+
 ### 尺寸与层序的其它键
 
 ```ini
