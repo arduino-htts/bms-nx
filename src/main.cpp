@@ -58,7 +58,7 @@ const char* kChartsRoot = "sdmc:/switch/bms-nx/BMS";
 const char* kChartsRoot = "BMS";
 #endif
 
-enum class Screen { List, Info, Play, Keys, Loading, Result, Scanning };
+enum class Screen { List, Info, Play, Keys, Loading, Result, Scanning, Skins };
 
 // SDL reports controller *events* by position but names them by the printed
 // label, so a hardcoded index never matches the name shown to the player. The
@@ -112,6 +112,7 @@ struct PlaySession {
     int combo = 0;
     int maxCombo = 0;
     int exScore = 0;
+    bool failed = false;   // the gauge emptied during the run
     float gauge = 100.0f;  // 0..100, drawn in the left column of the panel
     // Lanes the chart itself uses: 6 = 5 key + scratch, 8 = 7 key, 16 = DP.
     int laneCount = 8;
@@ -145,7 +146,7 @@ struct App {
     // Play options chosen on the detail screen.
     int speedIdx = 2;    // 1.0 .. 3.0
     int randomMode = 0;  // 0 off, 1 mirror, 2 random
-    int gaugeMode = 0;   // 0 normal, 1 easy, 2 hard
+    int gaugeMode = 0;   // 0 normal, 1 easy, 2 hard, 3 off (no death, no score)
     // Effects, cycled on the detail screen: 0 OFF, 1 MIRROR, 2 RANDOM,
     // 3 S-RANDOM, 4 FAD1, 5 FAD2, 6 FADE.
     int lastButton = -1;
@@ -154,6 +155,9 @@ struct App {
     keymap::Map keys = keymap::defaults();
     skin::Skin skin;
     std::string skinDir;
+    std::string skinFile;              // remembers which skin is active
+    std::vector<std::string> skinNames;
+    int skinCursor = 0;
     bga::Player bgaPlayer;
     bga::Player menuBga;            // fallback clip behind the song list
     SDL_Texture* jacket = nullptr;  // stagefile of the highlighted song
@@ -542,6 +546,65 @@ void renderScanning(App& app) {
     font::drawText(app.renderer, 40, kHeight / 2 - 10, 1, line, 150, 190, 220);
 }
 
+// Every directory under the skin root is a candidate skin.
+void refreshSkinNames(App& app) {
+    app.skinNames.clear();
+    DIR* dir = opendir(app.skinDir.c_str());
+    if (!dir) return;
+    while (dirent* entry = readdir(dir)) {
+        const std::string name = entry->d_name;
+        if (name.empty() || name[0] == '.') continue;
+        const std::string path = app.skinDir + name + "/skin.ini";
+        if (FILE* f = std::fopen(path.c_str(), "rb")) {
+            std::fclose(f);
+            app.skinNames.push_back(name);
+        }
+    }
+    closedir(dir);
+    std::sort(app.skinNames.begin(), app.skinNames.end());
+}
+
+// Applies the highlighted skin and remembers it for the next launch.
+bool applySkin(App& app, const std::string& name) {
+    std::string err;
+    skin::unload(app.skin);
+    if (!skin::load(app.renderer, app.skinDir + name, app.skin, err)) {
+        std::printf("skin: %s\n", err.c_str());
+        return false;
+    }
+    std::ofstream out(app.skinFile, std::ios::trunc);
+    if (out) out << name << "\n";
+    std::printf("skin: switched to %s\n", name.c_str());
+    return true;
+}
+
+void renderSkins(App& app) {
+    SDL_SetRenderDrawColor(app.renderer, 8, 10, 18, 255);
+    SDL_RenderClear(app.renderer);
+    if (app.skin.loaded && app.skin.defBg)
+        skin::draw(app.renderer, app.skin.defBg, skin::Rect{0, 0, kWidth, kHeight});
+    drawHeader(app, "SKIN SELECT");
+
+    constexpr int kRowH = 46;
+    const int visible = (kHeight - 140) / kRowH;
+    if (app.skinCursor < app.scroll) app.scroll = app.skinCursor;
+    if (app.skinCursor >= app.scroll + visible) app.scroll = app.skinCursor - visible + 1;
+
+    for (int i = 0; i < visible; i++) {
+        const int index = app.scroll + i;
+        if (index >= static_cast<int>(app.skinNames.size())) break;
+        const int y = 110 + i * kRowH;
+        const bool selected = (index == app.skinCursor);
+        if (selected) drawRect(app.renderer, 60, y - 6, kWidth - 120, kRowH - 8, 40, 70, 120, 220);
+        font::drawText(app.renderer, 80, y, 2, fitText(app.skinNames[static_cast<size_t>(index)], 2,
+                                                       kWidth - 160),
+                       selected ? 255 : 170, selected ? 255 : 180, 255);
+    }
+
+    drawFooter(app, "UP/DOWN: CHOOSE   " + padName(g_menu.confirm) + ": APPLY   " +
+                       padName(g_menu.back) + ": BACK");
+}
+
 constexpr double kGateInMs = 320.0;
 constexpr double kGateHoldMs = 700.0;
 constexpr double kGateOutMs = 320.0;
@@ -874,7 +937,10 @@ void renderInfo(App& app) {
     difficultyColor(difficulty, lr, lg, lb);
 
     const char* effect = effectShortName(app.randomMode);
-    const char* gauge = (app.gaugeMode == 1) ? "EZ" : (app.gaugeMode == 2 ? "HD" : "NM");
+    const char* gauge = (app.gaugeMode == 1) ? "EZ"
+                        : (app.gaugeMode == 2) ? "HD"
+                        : (app.gaugeMode == 3) ? "OFF"
+                                               : "NM";
 
     const Slot slots[5] = {
         {66, speedText, 235, 240, 255},
@@ -1189,6 +1255,14 @@ void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound) {
         p.combo++;
         if (p.combo > p.maxCombo) p.maxCombo = p.combo;
     }
+    // OFF mode plays forever but scores nothing.
+    if (app.gaugeMode == 3) {
+        p.lastJudge = judge::name(r);
+        p.lastJudgeMs = p.nowMs;
+        p.counts[static_cast<int>(r)]++;
+        return;
+    }
+
     // Easy softens the penalties, hard doubles them.
     const float gainMul = (app.gaugeMode == 1) ? 1.6f : 1.0f;
     const float lossMul = (app.gaugeMode == 1) ? 0.5f : ((app.gaugeMode == 2) ? 2.0f : 1.0f);
@@ -1201,6 +1275,7 @@ void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound) {
     }
     if (p.gauge > 100.0f) p.gauge = 100.0f;
     if (p.gauge < 0.0f) p.gauge = 0.0f;
+    if (p.gauge <= 0.0f) p.failed = true;
 
     p.lastJudge = judge::name(r);
     p.lastJudgeMs = p.nowMs;
@@ -1273,11 +1348,11 @@ void finishPlay(App& app) {
     for (int i = 0; i < 5; i++) app.result.counts[i] = p.counts[i];
     app.result.maxCombo = p.maxCombo;
     app.result.accuracy = 100.0 * static_cast<double>(p.exScore) / (2.0 * static_cast<double>(total));
-    app.result.failed = p.gauge <= 0.0f;
+    app.result.failed = p.failed;
 
-    // Persist the best result for this chart.
+    // Persist the best result for this chart (OFF mode never records one).
     bool improved = false;
-    {
+    if (app.gaugeMode != 3) {
         const std::string& path = p.chart.path;
         songdb::Score* existing = nullptr;
         for (songdb::Score& s : app.scores)
@@ -1323,6 +1398,12 @@ void updatePlay(App& app) {
     PlaySession& p = app.play;
     if (!p.error.empty()) return;
     p.nowMs = audio::positionMs() - p.zeroMs;
+
+    // Running out of gauge ends the song immediately.
+    if (p.failed) {
+        finishPlay(app);
+        return;
+    }
 
     // Two seconds of tail after the last measure, then back to the list.
     if (p.nowMs > p.chart.lengthMs + 2000.0) {
@@ -1907,7 +1988,7 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
         else if (key == SDLK_LEFT) app.speedIdx = (app.speedIdx + 4) % 5;
         else if (key == SDLK_RIGHT) app.speedIdx = (app.speedIdx + 1) % 5;
         else if (key == SDLK_r) app.randomMode = (app.randomMode + 1) % 10;
-        else if (key == SDLK_g) app.gaugeMode = (app.gaugeMode + 1) % 3;
+        else if (key == SDLK_g) app.gaugeMode = (app.gaugeMode + 1) % 4;
         else if (key == SDLK_a) app.assistLine = !app.assistLine;
         else if (key == SDLK_b || key == SDLK_BACKSPACE) app.screen = Screen::List;
         return;
@@ -1915,6 +1996,18 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
     if (app.screen == Screen::Result) {
         app.screen = Screen::List;
         fadeIn(app);
+        return;
+    }
+    if (app.screen == Screen::Skins) {
+        const int count = static_cast<int>(app.skinNames.size());
+        if ((key == SDLK_UP || key == SDLK_DOWN) && count > 0) {
+            const int step = (key == SDLK_UP) ? count - 1 : 1;
+            app.skinCursor = (app.skinCursor + step) % count;
+        } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
+            if (count > 0) applySkin(app, app.skinNames[static_cast<size_t>(app.skinCursor)]);
+        } else if (key == SDLK_b || key == SDLK_BACKSPACE) {
+            app.screen = Screen::List;
+        }
         return;
     }
     if (key == SDLK_UP) {
@@ -2036,7 +2129,7 @@ void handlePadButton(App& app, Uint8 button) {
         } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
             app.randomMode = (app.randomMode + 1) % 10;
         } else if (button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
-            app.gaugeMode = (app.gaugeMode + 1) % 3;
+            app.gaugeMode = (app.gaugeMode + 1) % 4;
         } else if (button == g_menu.back) {
             app.screen = Screen::List;
         }
@@ -2045,6 +2138,19 @@ void handlePadButton(App& app, Uint8 button) {
     if (app.screen == Screen::Result) {
         app.screen = Screen::List;
         fadeIn(app);
+        return;
+    }
+    if (app.screen == Screen::Skins) {
+        const int count = static_cast<int>(app.skinNames.size());
+        if (button == SDL_CONTROLLER_BUTTON_DPAD_UP && count > 0) {
+            app.skinCursor = (app.skinCursor + count - 1) % count;
+        } else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN && count > 0) {
+            app.skinCursor = (app.skinCursor + 1) % count;
+        } else if (button == g_menu.confirm && count > 0) {
+            applySkin(app, app.skinNames[static_cast<size_t>(app.skinCursor)]);
+        } else if (button == g_menu.back) {
+            app.screen = Screen::List;
+        }
         return;
     }
     if (button == SDL_CONTROLLER_BUTTON_DPAD_UP) {
@@ -2056,6 +2162,9 @@ void handlePadButton(App& app, Uint8 button) {
             app.songCursor = (app.songCursor + 1) % static_cast<int>(app.songs.size());
     } else if (button == g_menu.assist) {
         app.assistLine = !app.assistLine;
+    } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
+        refreshSkinNames(app);
+        app.screen = Screen::Skins;
     } else if (button == g_menu.keyConfig) {
         app.screen = Screen::Keys;
     } else if (button == g_menu.confirm || button == SDL_CONTROLLER_BUTTON_A) {
@@ -2192,7 +2301,9 @@ bool init(App& app, const std::string& root) {
         std::string name;
         std::getline(sel, name);
         while (!name.empty() && (name.back() == '\r' || name.back() == ' ')) name.pop_back();
-        if (name.empty()) name = "default";
+            if (name.empty()) name = "default";
+        app.skinFile = skinSel;
+        app.skinCursor = 0;
         std::string err;
         if (!skin::load(app.renderer, app.skinDir + name, app.skin, err)) {
             std::printf("skin: %s (using built-in drawing)\n", err.c_str());
@@ -2357,6 +2468,9 @@ int main(int argc, char** argv) {
                 break;
             case Screen::Result:
                 renderResult(app);
+                break;
+            case Screen::Skins:
+                renderSkins(app);
                 break;
             case Screen::Scanning:
                 stepScan(app);
