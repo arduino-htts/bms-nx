@@ -277,6 +277,20 @@ std::string keyName(int scancode) {
     return (n && *n) ? std::string(n) : std::string("?");
 }
 
+// Trigger axes (SDL reports ZL/ZR as axes, not buttons) and stick directions.
+std::string axisName(int axis, int dir) {
+    const char* arrow = (dir < 0) ? "-" : "+";
+    switch (axis) {
+        case 4: return "ZR";  // trigger right
+        case 5: return "ZL";  // trigger left
+        case 0: return std::string("LS") + arrow;  // left stick X
+        case 1: return std::string("LS") + (dir < 0 ? "^" : "v");
+        case 2: return std::string("RS") + arrow;
+        case 3: return std::string("RS") + (dir < 0 ? "^" : "v");
+        default: return "A" + std::to_string(axis) + arrow;
+    }
+}
+
 std::string buttonName(int button) {
     if (button < 0) return "-";
     const char* n = SDL_GameControllerGetStringForButton(static_cast<SDL_GameControllerButton>(button));
@@ -328,8 +342,7 @@ void renderKeys(App& app) {
         std::string axes;
         for (int j = 0; j < app.keys.axisCount[i]; j++) {
             if (!axes.empty()) axes += " ";
-            axes += "A" + std::to_string(app.keys.axes[i][j]) +
-                    (app.keys.axisDirs[i][j] < 0 ? "-" : "+");
+            axes += axisName(app.keys.axes[i][j], app.keys.axisDirs[i][j]);
         }
         if (keys.empty()) keys = "-";
         if (buttons.empty()) buttons = "-";
@@ -917,7 +930,7 @@ void renderPlay(App& app) {
         100.0 * static_cast<double>(p.exScore) / (2.0 * static_cast<double>(total));
 
     char line[128];
-    const int textX = fieldL + 28;  // the panel's info box starts inset
+    const int textX = fieldL + 52;  // the panel's info box starts inset
     font::drawText(app.renderer, textX, hudY + 10, 1, "SCORE", 120, 170, 210);
     std::snprintf(line, sizeof line, "%d", p.exScore * 1000 / total);
     font::drawText(app.renderer, textX, hudY + 32, 1, line, 235, 240, 255);
@@ -1213,6 +1226,19 @@ int main(int argc, char** argv) {
                     const int axis = event.caxis.axis;
                     const int value = event.caxis.value;
                     if (app.screen == Screen::Keys) {
+                        // ZL/ZR arrive as axes; let a trigger pull satisfy a
+                        // "press a button" prompt by binding the axis instead.
+                        constexpr int kTriggerLeft = 5, kTriggerRight = 4;
+                        if (app.listenLane >= 0 && app.listenButton &&
+                            (axis == kTriggerLeft || axis == kTriggerRight)) {
+                            if (value > 16000) {
+                                keymap::addAxis(app.keys, app.listenLane, axis, 1);
+                                app.listenLane = -1;
+                                app.listenButton = false;
+                                saveKeymap(app);
+                            }
+                            break;
+                        }
                         if (app.listenLane >= 0 && app.listenAxis) {
                             constexpr int kThreshold = 16000;
                             if (value > kThreshold || value < -kThreshold) {
