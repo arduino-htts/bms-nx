@@ -1,0 +1,158 @@
+# 皮肤规范（bms-nx）
+
+一套皮肤 = 一个目录：
+
+```
+sdmc:/switch/bms-nx/skins/<皮肤名>/
+  skin.ini
+  *.png
+```
+
+游戏启动时读 `sdmc:/switch/bms-nx/skin.txt`（内容为皮肤名）决定用哪套；没有就用内置程序化绘制。
+所有贴图**可缺省**：缺哪张，那个元素就退回程序化绘制，不会崩。
+
+坐标系统一为 **1280×720**（Switch 掌机原生分辨率），可以按 2 倍画再缩半。
+
+---
+
+## skin.ini
+
+```ini
+[meta]
+name = My Skin
+author = your name
+
+[layout]
+; 游玩面板位置：left / center / right
+playfield = center
+; 单轨宽度与轨道间距（像素）
+lane_width = 78
+lane_gap = 0
+; 面板矩形（不写则按轨道自动计算）
+panel_x = 0
+panel_y = 72
+panel_w = 624
+panel_h = 568
+; 轨道区域的 y 与高度，判定线 y
+lane_y = 72
+lane_h = 568
+judge_y = 640
+
+[textures]
+; 以下全部相对于皮肤目录
+panel = panel.png
+lane = lane.png
+lane_scratch = lane_scratch.png
+note = note.png
+note_scratch = note_scratch.png
+note_glow = note_glow.png
+beam = beam.png
+explosion = explosion.png
+judge = judge.png
+combo = combo.png
+```
+
+---
+
+## 各元素要求
+
+### 1. 面板 `panel.png`
+整块游玩背景（含装饰）。尺寸建议 = `panel_w × panel_h`，会被拉伸到该矩形。
+若你的面板是**整屏**背景，就把 `panel_x/y/w/h` 写成 `0,0,1280,720`，轨道会叠在上面。
+
+### 2. 轨道 `lane.png`
+**单条轨道**的纵向贴图，宽度 = `lane_width`，高度 = `lane_h`，游戏会**纵向平铺**绘制 7 条 + 皿。
+- 想每条轨道不同，可用 `lane_1.png` … `lane_7.png`（同名规则见下）。
+- 皿用 `lane_scratch.png`（单独一张，宽度同样 `lane_width`）。
+
+### 3. Note `note.png`
+**单个 note**，宽度建议 `lane_width - 14`，高度 18–24。会被横向居中放到轨道里。
+- 皿的 note 用 `note_scratch.png`。
+- 想按轨道区分颜色，提供 `note_1.png` … `note_7.png`；找不到就用 `note.png` 调色。
+
+### 4. Note 光效 `note_glow.png`
+note 背部的辉光，绘制在 note 下层。尺寸建议 note 的 1.5–2 倍，游戏会中心对齐。
+
+### 5. 轨道光柱 `beam.png`
+note 命中瞬间该轨道亮起的光柱，宽度 = `lane_width`，高度建议 `lane_h`，按透明度渐隐（约 180 ms）。
+
+### 6. 爆炸光效 `explosion.png`
+命中特效**逐帧横向排列**的一行（sprite sheet）：
+
+```
+[ 帧0 ][ 帧1 ][ 帧2 ] … [ 帧n ]
+```
+
+在 `skin.ini` 里写：
+
+```ini
+explosion_frames = 8
+explosion_frame_ms = 40
+```
+
+本版这两项写死在 `[layout]`？不——放在 `[textures]` 之外的 `[play]` 段也行，两种都能读。
+帧尺寸 = 图片宽 / 帧数。
+
+### 7. 判定字体 `judge.png`
+**5 个判定文字横向排列**，顺序固定：
+
+```
+[ PGREAT ][ GREAT ][ GOOD ][ BAD ][ POOR ]
+```
+
+```ini
+judge_frames = 5
+```
+
+显示位置：以判定线为中心，`judge_y - 260` 附近，居中或按 `[layout]` 的 `judge_text_y` 覆盖。
+
+### 8. Combo 数字 `combo.png`
+**10 个数字横向排列**（0–9），每个宽度 = 图片宽 / 10。
+
+```ini
+combo_frames = 10
+```
+
+显示位置左上角，默认 `(24, 150)`，可用 `combo_x` / `combo_y` 覆盖。
+
+---
+
+## 备用贴图命名规则
+
+同一元素想按轨道细分时，按这个顺序查找，先找到先用：
+
+```
+note_<lane>.png → note.png
+lane_<lane>.png → lane.png
+```
+
+`<lane>` 取 `0`（皿）…`7`。
+
+---
+
+## 还需要你决定的两件事
+
+1. **比例示意**：你说会画图说明三档面板位置的比例，我先把 `playfield = left|center|right` 做成：
+   - `left`：面板左对齐，右侧留出 HUD 区；
+   - `center`：居中；
+   - `right`：右对齐。
+   具体左右留白等你图出来我再调 `panel_x` 预设。
+2. **判定字体是图片还是字体文件**：我用"图片 sprite sheet"（你画一张 5 连的），
+   比 TTF 更好控制美术效果；如果你更想用 ttf + 描边，我可以改成那种。
+
+---
+
+## 尚未接入的界面（下一步）
+
+你列的里面，这些还没做，先列出来让你知道进度：
+
+| 界面 | 状态 |
+|---|---|
+| 游玩（面板/轨道/note/光效/爆炸/光柱/判定/combo） | **本版接入** |
+| 皮肤选择界面 | 本版（列表 + 切换） |
+| 键位设置界面 | 程序化绘制（后续可换皮） |
+| 选歌界面 | 未接入 |
+| 标题画面 | 未接入 |
+| 结算界面 | 未接入 |
+
+选歌/标题/结算的皮肤键名我会沿用同一套 `[textures]` 风格，等前三屏稳定后加。

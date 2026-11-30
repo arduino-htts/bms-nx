@@ -22,7 +22,13 @@ constexpr int kNoButton = -1;
 
 struct Map {
     int key[kLanes];
+    // Two controller buttons per lane: on 7/5 key layouts the middle keys and
+    // the scratch are usually covered by two fingers, so players want both.
     int button[kLanes];
+    int button2[kLanes];
+    // 1 = SDL indices follow the printed labels, 0 = positional (SDL default on
+    // Nintendo pads). Mismatch here is what makes a pad feel "reversed".
+    int padLabels = 0;
 };
 
 // IIDX-style defaults: Z S X D C F V + Left Shift for the scratch, and a pad

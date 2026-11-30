@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,7 @@
 #include "font.h"
 #include "judge.h"
 #include "keymap.h"
+#include "skin.h"
 #include "wav.h"
 
 namespace {
@@ -55,13 +57,14 @@ struct PlaySession {
     std::vector<std::vector<size_t>> laneNotes;  // note indices per lane, time sorted
     std::vector<size_t> laneCursor;              // first unjudged note per lane
     std::vector<unsigned char> judged;
-    bool autoplay = true;
+    bool autoplay = false;
     int combo = 0;
     int maxCombo = 0;
     int exScore = 0;
     int counts[5] = {0, 0, 0, 0, 0};
     std::string lastJudge;
     double lastJudgeMs = -1.0e9;
+    double laneHitMs[bms::kLaneCount] = {0};
 };
 
 struct App {
@@ -76,6 +79,10 @@ struct App {
 
     Screen screen = Screen::List;
     keymap::Map keys = keymap::defaults();
+    skin::Skin skin;
+    std::string skinDir;
+    bool preAutoplay = false;  // chosen before a run starts
+    int fieldPos = 1;          // 0 left, 1 center, 2 right (ignored by a skin)
     std::string keymapPath;
     int keyCursor = 0;      // selected lane in the key config screen
     int listenLane = -1;    // lane waiting for a key press
@@ -191,11 +198,14 @@ void renderInfo(App& app) {
                       static_cast<int>(app.chart.wavPaths.size() - 1));
         line("KEYSOUNDS", buf);
         y += 16;
-        font::drawText(app.renderer, 40, y, 1, "A: PLAY   (AUTOPLAY, NO JUDGEMENT YET)", 150, 180,
-                       210);
+        const char* posName = (app.fieldPos == 0) ? "LEFT" : (app.fieldPos == 2) ? "RIGHT" : "CENTER";
+        std::snprintf(buf, sizeof buf, "Y: AUTOPLAY %s    LEFT/RIGHT: FIELD %s",
+                      app.preAutoplay ? "ON" : "OFF", posName);
+        font::drawText(app.renderer, 40, y, 1, buf, 150, 180, 210);
+        font::drawText(app.renderer, 40, y + 26, 1, "A: PLAY", 150, 180, 210);
     }
 
-    drawFooter(app, "A: PLAY   B: BACK   PLUS: QUIT");
+    drawFooter(app, "A: PLAY   Y: AUTOPLAY   LEFT/RIGHT: FIELD POS   B: BACK");
 }
 
 // ------------------------------------------------------------------- key config
@@ -246,7 +256,11 @@ void renderKeys(App& app) {
                        listeningBtn ? 120 : 240);
     }
 
-    drawFooter(app, "UP/DOWN: LANE  A: BIND KEY  Y: BIND PAD  X: CLEAR  START: SAVE+EXIT");
+    font::drawText(app.renderer, 40, 620, 1,
+                   std::string("PAD ORDER: ") + (app.keys.padLabels ? "LABELS (A ON RIGHT)"
+                                                                   : "POSITIONAL (BOTTOM FIRST)"),
+                   200, 210, 240);
+    drawFooter(app, "UP/DOWN: LANE  A: KEY  Y: PAD  B: PAD ORDER  X: CLEAR  START: SAVE");
 }
 
 // ---------------------------------------------------------------------- play
@@ -299,6 +313,7 @@ bool startPlay(App& app) {
         if (lane >= 0 && lane < bms::kLaneCount) s.laneNotes[static_cast<size_t>(lane)].push_back(i);
     }
 
+    s.autoplay = app.preAutoplay;
     if (!audio::init()) {
         s.error = "audio device failed to open";
         app.play = std::move(s);
@@ -325,6 +340,8 @@ void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound) {
     }
     p.lastJudge = judge::name(r);
     p.lastJudgeMs = p.nowMs;
+    const int lane = p.chart.notes[noteIndex].lane;
+    if (lane >= 0 && lane < bms::kLaneCount) p.laneHitMs[lane] = p.nowMs;
 
     const bms::Note& n = p.chart.notes[noteIndex];
     if (playSound && n.wav > 0 && static_cast<size_t>(n.wav) < p.sounds.size()) {
@@ -387,39 +404,84 @@ void updatePlay(App& app) {
 
 // One 8 lane field (7 keys + scratch). `laneBase` is 0 for 1P, 8 for 2P.
 void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) {
-    const int fieldWidth = 8 * kLaneWidth;
-    drawRect(app.renderer, left - 6, 72, fieldWidth + 12, kPlayfieldHeight + 72, 14, 18, 28);
-    for (int i = 0; i < 8; i++) {
-        const int x = left + i * kLaneWidth;
-        if (i == 0) drawRect(app.renderer, x, 72, kLaneWidth - 2, kJudgeLineY - 72, 24, 22, 44);
-        else drawRect(app.renderer, x, 72, kLaneWidth - 2, kJudgeLineY - 72, 18, 22, 34);
-        if (i > 0) drawRect(app.renderer, x - 1, 72, 1, kJudgeLineY - 72, 40, 50, 78, 160);
-    }
-    drawRect(app.renderer, left, kJudgeLineY, fieldWidth, 4, 255, 90, 120);
-
+    const skin::Skin& sk = app.skin;
+    const int laneWidth = sk.loaded ? sk.laneWidth : kLaneWidth;
+    const int laneY = sk.loaded ? sk.laneY : 72;
+    const int laneH = sk.loaded ? sk.laneH : (kJudgeLineY - 72);
+    const int judgeY = sk.loaded ? sk.judgeY : kJudgeLineY;
+    const int fieldWidth = 8 * laneWidth;
     PlaySession& p = app.play;
-    for (size_t i = 0; i < p.chart.notes.size(); i++) {
-        const bms::Note& n = p.chart.notes[i];
+
+    // Panel behind the lanes.
+    if (sk.loaded && sk.panel) {
+        skin::Rect panel = sk.panelRect;
+        if (panel.w <= 0 || panel.h <= 0)
+            panel = skin::Rect{left - 6, laneY, fieldWidth + 12, laneH + (judgeY - laneY)};
+        skin::draw(app.renderer, sk.panel, panel);
+    } else {
+        drawRect(app.renderer, left - 6, laneY, fieldWidth + 12, laneH + (judgeY - laneY), 14, 18, 28);
+    }
+
+    for (int i = 0; i < 8; i++) {
+        const int x = left + i * laneWidth;
+        if (sk.loaded && sk.lane[i]) {
+            skin::draw(app.renderer, sk.lane[i], skin::Rect{x, laneY, laneWidth - 2, laneH});
+        } else if (i == 0) {
+            drawRect(app.renderer, x, laneY, laneWidth - 2, laneH, 24, 22, 44);
+        } else {
+            drawRect(app.renderer, x, laneY, laneWidth - 2, laneH, 18, 22, 34);
+        }
+        if (i > 0) drawRect(app.renderer, x - 1, laneY, 1, laneH, 40, 50, 78, 160);
+
+        // Lane beam right after a hit, fading out over ~180 ms.
+        const int lane = laneBase + i;
+        const double since = nowMs - p.laneHitMs[lane];
+        if (since >= 0.0 && since < 180.0) {
+            const Uint8 alpha = static_cast<Uint8>(180.0 * (1.0 - since / 180.0));
+            if (sk.loaded && sk.beam)
+                skin::draw(app.renderer, sk.beam, skin::Rect{x, laneY, laneWidth - 2, laneH}, 255,
+                           255, 255, alpha);
+            else
+                drawRect(app.renderer, x, laneY, laneWidth - 2, laneH, 90, 170, 255,
+                         static_cast<Uint8>(alpha / 3));
+        }
+    }
+    drawRect(app.renderer, left, judgeY, fieldWidth, 4, 255, 90, 120);
+
+    for (size_t idx = 0; idx < p.chart.notes.size(); idx++) {
+        const bms::Note& n = p.chart.notes[idx];
         if (n.lane < laneBase || n.lane >= laneBase + 8) continue;
         const double delta = n.timeMs - nowMs;
         if (delta > windowMs) break;  // notes are sorted by time
         if (delta < -200.0) continue;
-        if (p.judged.size() == p.chart.notes.size() && p.judged[i]) continue;
+        if (p.judged.size() == p.chart.notes.size() && p.judged[idx]) continue;
+
         const int slot = n.lane - laneBase;
-        const int x = left + slot * kLaneWidth + 6;
-        const int y = kJudgeLineY - static_cast<int>(delta * kPixelsPerMs) - 10;
-        if (y < 72 || y > kJudgeLineY + 8) continue;
-        Uint8 r = 120, g = 200, b = 255;
-        if (slot == 0) {
-            r = 255;
-            g = 140;
-            b = 120;
-        } else if (slot == 7) {
-            r = 200;
-            g = 220;
-            b = 255;
+        const int noteW = laneWidth - 14;
+        const int noteH = 18;
+        const int x = left + slot * laneWidth + (laneWidth - noteW) / 2;
+        const int y = judgeY - static_cast<int>(delta * kPixelsPerMs) - noteH / 2;
+        if (y < laneY || y > judgeY + 8) continue;
+
+        if (sk.loaded && sk.note[slot]) {
+            if (sk.glow)
+                skin::draw(app.renderer, sk.glow,
+                           skin::Rect{x - noteW / 2, y - noteH, noteW * 2, noteH * 3}, 255, 255, 255,
+                           110);
+            skin::draw(app.renderer, sk.note[slot], skin::Rect{x, y, noteW, noteH});
+        } else {
+            Uint8 r = 120, g = 200, b = 255;
+            if (slot == 0) {
+                r = 255;
+                g = 140;
+                b = 120;
+            } else if (slot == 7) {
+                r = 200;
+                g = 220;
+                b = 255;
+            }
+            drawRect(app.renderer, x, y, noteW, noteH, r, g, b);
         }
-        drawRect(app.renderer, x, y, kLaneWidth - 14, 18, r, g, b);
     }
 }
 
@@ -435,7 +497,10 @@ void renderPlay(App& app) {
             break;
         }
 
-    const double windowMs = static_cast<double>(kJudgeLineY - 72) / kPixelsPerMs;
+    const int laneWidth = app.skin.loaded ? app.skin.laneWidth : kLaneWidth;
+    const int judgeY = app.skin.loaded ? app.skin.judgeY : kJudgeLineY;
+    const int laneY = app.skin.loaded ? app.skin.laneY : 72;
+    const double windowMs = static_cast<double>(judgeY - laneY) / kPixelsPerMs;
     if (!p.error.empty()) {
         font::drawText(app.renderer, 40, 200, 2, "PLAYBACK ERROR", 255, 120, 120);
         font::drawText(app.renderer, 40, 250, 1, p.error, 255, 170, 170);
@@ -443,7 +508,11 @@ void renderPlay(App& app) {
         drawField(app, 8, 0, p.nowMs, windowMs);
         drawField(app, kWidth / 2 + 8, 8, p.nowMs, windowMs);
     } else {
-        drawField(app, (kWidth - 8 * kLaneWidth) / 2, 0, p.nowMs, windowMs);
+        int left = (kWidth - 8 * laneWidth) / 2;
+        if (app.skin.loaded) left = skin::fieldLeft(app.skin, 0);
+        else if (app.fieldPos == 0) left = 8;
+        else if (app.fieldPos == 2) left = kWidth - 8 * laneWidth - 8;
+        drawField(app, left, 0, p.nowMs, windowMs);
     }
 
     drawHeader(app, p.chart.title.empty() ? "PLAY" : p.chart.title);
@@ -451,11 +520,37 @@ void renderPlay(App& app) {
     // Judgement feedback
     char combo[32];
     if (p.combo > 0) {
-        std::snprintf(combo, sizeof combo, "%d", p.combo);
-        font::drawTextAligned(app.renderer, 24, 150, 3, font::Align::Left, combo, 255, 235, 140);
-        font::drawText(app.renderer, 24, 210, 1, "COMBO", 200, 180, 120);
+        if (app.skin.loaded && app.skin.combo) {
+            std::snprintf(combo, sizeof combo, "%d", p.combo);
+            int x = app.skin.comboX;
+            const int digitW = 36, digitH = 56;
+            for (const char* c = combo; *c; c++) {
+                const int d = *c - '0';
+                if (d < 0 || d > 9) continue;
+                skin::drawFrame(app.renderer, app.skin.combo, d, app.skin.comboFrames,
+                                skin::Rect{x, app.skin.comboY, digitW, digitH});
+                x += digitW;
+            }
+        } else {
+            std::snprintf(combo, sizeof combo, "%d", p.combo);
+            font::drawTextAligned(app.renderer, 24, 150, 3, font::Align::Left, combo, 255, 235, 140);
+            font::drawText(app.renderer, 24, 210, 1, "COMBO", 200, 180, 120);
+        }
     }
-    if (!p.lastJudge.empty() && p.nowMs - p.lastJudgeMs < 600.0) {
+    const bool judgeVisible = !p.lastJudge.empty() && p.nowMs - p.lastJudgeMs < 600.0;
+    if (judgeVisible && app.skin.loaded && app.skin.judge) {
+        int frame = 0;
+        if (p.lastJudge == "GREAT") frame = 1;
+        else if (p.lastJudge == "GOOD") frame = 2;
+        else if (p.lastJudge == "BAD") frame = 3;
+        else if (p.lastJudge == "POOR") frame = 4;
+        const int w = 240, h = 64;
+        const int y = app.skin.judgeTextY;
+        skin::drawFrame(app.renderer, app.skin.judge, frame, app.skin.judgeFrames,
+                        skin::Rect{(kWidth - w) / 2, y, w, h}, 255, 255, 255,
+                        static_cast<Uint8>(255.0 * (1.0 - (p.nowMs - p.lastJudgeMs) / 600.0)));
+    }
+    if (judgeVisible && !(app.skin.loaded && app.skin.judge)) {
         Uint8 r = 150, g = 220, b = 255;
         if (p.lastJudge == "GREAT") {
             r = 180;
@@ -516,6 +611,9 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
     }
     if (app.screen == Screen::Info) {
         if (key == SDLK_RETURN || key == SDLK_SPACE) startPlay(app);
+        else if (key == SDLK_y) app.preAutoplay = !app.preAutoplay;
+        else if (key == SDLK_LEFT) app.fieldPos = (app.fieldPos + 2) % 3;
+        else if (key == SDLK_RIGHT) app.fieldPos = (app.fieldPos + 1) % 3;
         else if (key == SDLK_b || key == SDLK_BACKSPACE) app.screen = Screen::List;
         return;
     }
@@ -550,7 +648,18 @@ void handlePadButton(App& app, Uint8 button) {
     }
     if (app.screen == Screen::Keys) {
         if (app.listenLane >= 0 && app.listenButton) {
-            app.keys.button[app.listenLane] = static_cast<int>(button);
+            int recorded = static_cast<int>(button);
+            if (app.keys.padLabels == 0) {
+                // Store what the lookup will compare against.
+                switch (recorded) {
+                    case 0: recorded = 1; break;
+                    case 1: recorded = 0; break;
+                    case 2: recorded = 3; break;
+                    case 3: recorded = 2; break;
+                    default: break;
+                }
+            }
+            app.keys.button[app.listenLane] = recorded;
             app.listenLane = -1;
             saveKeymap(app);
             return;
@@ -573,12 +682,19 @@ void handlePadButton(App& app, Uint8 button) {
         } else if (button == SDL_CONTROLLER_BUTTON_X) {
             app.keys.key[app.keyCursor] = keymap::kNoKey;
             app.keys.button[app.keyCursor] = keymap::kNoButton;
+            app.keys.button2[app.keyCursor] = keymap::kNoButton;
+            saveKeymap(app);
+        } else if (button == SDL_CONTROLLER_BUTTON_B) {
+            app.keys.padLabels = app.keys.padLabels ? 0 : 1;
             saveKeymap(app);
         }
         return;
     }
     if (app.screen == Screen::Info) {
         if (button == SDL_CONTROLLER_BUTTON_A) startPlay(app);
+        else if (button == SDL_CONTROLLER_BUTTON_Y) app.preAutoplay = !app.preAutoplay;
+        else if (button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) app.fieldPos = (app.fieldPos + 2) % 3;
+        else if (button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) app.fieldPos = (app.fieldPos + 1) % 3;
         else if (button == SDL_CONTROLLER_BUTTON_B) app.screen = Screen::List;
         return;
     }
@@ -640,6 +756,27 @@ bool init(App& app, const std::string& root) {
     {
         std::string err;
         keymap::load(app.keymapPath, app.keys, err);
+    }
+
+    // One line names the active skin; editing it by hand is a supported way to
+    // switch skins until the in-game picker lands.
+#ifdef __SWITCH__
+    app.skinDir = "sdmc:/switch/bms-nx/skins/";
+    const char* skinSel = "sdmc:/switch/bms-nx/skin.txt";
+#else
+    app.skinDir = "skins/";
+    const char* skinSel = "skin.txt";
+#endif
+    {
+        std::ifstream sel(skinSel);
+        std::string name;
+        std::getline(sel, name);
+        while (!name.empty() && (name.back() == '\r' || name.back() == ' ')) name.pop_back();
+        if (!name.empty()) {
+            std::string err;
+            if (!skin::load(app.renderer, app.skinDir + name, app.skin, err))
+                std::printf("skin: %s\n", err.c_str());
+        }
     }
 
     bms::scanFolder(root, app.entries, 3);

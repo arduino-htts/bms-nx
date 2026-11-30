@@ -1,0 +1,217 @@
+#include "skin.h"
+
+#include <SDL2/SDL.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <vector>
+
+#include "../vendor/stb_image.h"
+
+namespace skin {
+namespace {
+
+// Minimal INI reader: [section] headers, key = value, ';' and '#' comments.
+std::map<std::string, std::string> readIni(const std::string& path) {
+    std::map<std::string, std::string> values;
+    std::ifstream f(path);
+    if (!f) return values;
+    std::string section;
+    std::string line;
+    while (std::getline(f, line)) {
+        // strip comments
+        for (size_t i = 0; i < line.size(); i++) {
+            if (line[i] == ';' || line[i] == '#') {
+                line.resize(i);
+                break;
+            }
+        }
+        while (!line.empty() && (line.back() == ' ' || line.back() == '\t' || line.back() == '\r'))
+            line.pop_back();
+        size_t start = line.find_first_not_of(" \t");
+        if (start == std::string::npos) continue;
+        line = line.substr(start);
+        if (line[0] == '[') {
+            const size_t close = line.find(']');
+            section = (close == std::string::npos) ? std::string() : line.substr(1, close - 1);
+            continue;
+        }
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = line.substr(0, eq);
+        std::string value = line.substr(eq + 1);
+        while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.pop_back();
+        size_t vs = value.find_first_not_of(" \t");
+        value = (vs == std::string::npos) ? std::string() : value.substr(vs);
+        values[section + "." + key] = value;
+    }
+    return values;
+}
+
+int asInt(const std::map<std::string, std::string>& v, const char* key, int fallback) {
+    auto it = v.find(key);
+    if (it == v.end() || it->second.empty()) return fallback;
+    return std::atoi(it->second.c_str());
+}
+
+std::string asString(const std::map<std::string, std::string>& v, const char* key) {
+    auto it = v.find(key);
+    return (it == v.end()) ? std::string() : it->second;
+}
+
+SDL_Texture* loadTexture(SDL_Renderer* renderer, const std::string& path) {
+    int w = 0, h = 0, channels = 0;
+    stbi_set_flip_vertically_on_load(0);
+    unsigned char* pixels = stbi_load(path.c_str(), &w, &h, &channels, 4);
+    if (!pixels) {
+        std::printf("skin: cannot load %s (%s)\n", path.c_str(), stbi_failure_reason());
+        return nullptr;
+    }
+    SDL_Texture* tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+                                         SDL_TEXTUREACCESS_STATIC, w, h);
+    if (!tex) {
+        stbi_image_free(pixels);
+        return nullptr;
+    }
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    SDL_UpdateTexture(tex, nullptr, pixels, w * 4);
+    stbi_image_free(pixels);
+    return tex;
+}
+
+// Tries "<name>_<lane>.png" then "<name>.png".
+SDL_Texture* loadPerLane(SDL_Renderer* r, const std::string& dir, const std::string& base, int lane) {
+    const std::string numbered = dir + "/" + base + "_" + std::to_string(lane) + ".png";
+    if (FILE* f = std::fopen(numbered.c_str(), "rb")) {
+        std::fclose(f);
+        return loadTexture(r, numbered);
+    }
+    const std::string plain = dir + "/" + base + ".png";
+    if (FILE* f = std::fopen(plain.c_str(), "rb")) {
+        std::fclose(f);
+        return loadTexture(r, plain);
+    }
+    return nullptr;
+}
+
+void parseRect(const std::map<std::string, std::string>& v, const char* key, Rect& out) {
+    auto it = v.find(key);
+    if (it == v.end()) return;
+    int a = 0, b = 0, c = 0, d = 0;
+    if (std::sscanf(it->second.c_str(), "%d , %d , %d , %d", &a, &b, &c, &d) == 4 ||
+        std::sscanf(it->second.c_str(), "%d,%d,%d,%d", &a, &b, &c, &d) == 4) {
+        out = Rect{a, b, c, d};
+    }
+}
+
+}  // namespace
+
+bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string& error) {
+    unload(out);
+    out.dir = dir;
+    const auto ini = readIni(dir + "/skin.ini");
+    if (ini.empty()) {
+        error = "no skin.ini in " + dir;
+        return false;
+    }
+
+    out.playfield = 1;
+    const std::string pf = asString(ini, "layout.playfield");
+    if (pf == "left") out.playfield = 0;
+    else if (pf == "right") out.playfield = 2;
+
+    out.laneWidth = asInt(ini, "layout.lane_width", out.laneWidth);
+    out.laneGap = asInt(ini, "layout.lane_gap", out.laneGap);
+    out.laneY = asInt(ini, "layout.lane_y", out.laneY);
+    out.laneH = asInt(ini, "layout.lane_h", out.laneH);
+    out.judgeY = asInt(ini, "layout.judge_y", out.judgeY);
+    out.judgeTextY = asInt(ini, "layout.judge_text_y", out.judgeTextY);
+    out.comboX = asInt(ini, "layout.combo_x", out.comboX);
+    out.comboY = asInt(ini, "layout.combo_y", out.comboY);
+    parseRect(ini, "layout.panel_rect", out.panelRect);
+    out.explosionFrames = asInt(ini, "textures.explosion_frames", out.explosionFrames);
+    out.explosionFrameMs = asInt(ini, "textures.explosion_frame_ms", out.explosionFrameMs);
+    out.judgeFrames = asInt(ini, "textures.judge_frames", out.judgeFrames);
+    out.comboFrames = asInt(ini, "textures.combo_frames", out.comboFrames);
+
+    out.panel = loadTexture(renderer, dir + "/" + asString(ini, "textures.panel"));
+    if (asString(ini, "textures.panel").empty()) out.panel = nullptr;
+
+    for (int lane = 0; lane < 8; lane++) {
+        out.lane[lane] = loadPerLane(renderer, dir, "lane", lane);
+        out.note[lane] = loadPerLane(renderer, dir, "note", lane);
+    }
+
+    auto loadNamed = [&](const char* key) -> SDL_Texture* {
+        const std::string name = asString(ini, key);
+        if (name.empty()) return nullptr;
+        return loadTexture(renderer, dir + "/" + name);
+    };
+    out.glow = loadNamed("textures.note_glow");
+    out.beam = loadNamed("textures.beam");
+    out.explosion = loadNamed("textures.explosion");
+    out.judge = loadNamed("textures.judge");
+    out.combo = loadNamed("textures.combo");
+
+    out.loaded = true;
+    std::printf("skin: loaded %s (playfield %d, lane %d px)\n", dir.c_str(), out.playfield,
+                out.laneWidth);
+    return true;
+}
+
+void unload(Skin& s) {
+    auto drop = [](SDL_Texture*& t) {
+        if (t) {
+            SDL_DestroyTexture(t);
+            t = nullptr;
+        }
+    };
+    drop(s.panel);
+    for (int i = 0; i < 8; i++) {
+        drop(s.lane[i]);
+        drop(s.note[i]);
+    }
+    drop(s.glow);
+    drop(s.beam);
+    drop(s.explosion);
+    drop(s.judge);
+    drop(s.combo);
+    s.loaded = false;
+}
+
+int fieldLeft(const Skin& skin, int laneBase) {
+    const int width = 8 * skin.laneWidth;
+    if (laneBase >= 8) return (1280 / 2) + 8;  // 2P field, right half
+    switch (skin.playfield) {
+        case 0: return 8;
+        case 2: return 1280 - width - 8;
+        default: return (1280 - width) / 2;
+    }
+}
+
+void draw(SDL_Renderer* r, SDL_Texture* tex, Rect dst, unsigned char cr, unsigned char cg,
+          unsigned char cb, unsigned char ca) {
+    if (!r || !tex || dst.w <= 0 || dst.h <= 0) return;
+    SDL_Rect rect{dst.x, dst.y, dst.w, dst.h};
+    SDL_SetTextureColorMod(tex, cr, cg, cb);
+    SDL_SetTextureAlphaMod(tex, ca);
+    SDL_RenderCopy(r, tex, nullptr, &rect);
+}
+
+void drawFrame(SDL_Renderer* r, SDL_Texture* tex, int frame, int frames, Rect dst,
+               unsigned char cr, unsigned char cg, unsigned char cb, unsigned char ca) {
+    if (!r || !tex || frames <= 0 || frame < 0 || frame >= frames || dst.w <= 0 || dst.h <= 0) return;
+    int tw = 0, th = 0;
+    SDL_QueryTexture(tex, nullptr, nullptr, &tw, &th);
+    const int fw = tw / frames;
+    SDL_Rect src{frame * fw, 0, fw, th};
+    SDL_Rect rect{dst.x, dst.y, dst.w, dst.h};
+    SDL_SetTextureColorMod(tex, cr, cg, cb);
+    SDL_SetTextureAlphaMod(tex, ca);
+    SDL_RenderCopy(r, tex, &src, &rect);
+}
+
+}  // namespace skin

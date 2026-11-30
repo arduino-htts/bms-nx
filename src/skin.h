@@ -1,0 +1,71 @@
+// Skinnable play screen.
+//
+// A skin is a directory with skin.ini plus PNGs. Every texture is optional: a
+// missing file leaves that element to the built-in procedural drawing, so a
+// half-finished skin still runs. See docs/skin-format.md for the asset spec.
+#pragma once
+
+#include <string>
+
+struct SDL_Renderer;
+struct SDL_Texture;
+
+namespace skin {
+
+struct Rect {
+    int x = 0;
+    int y = 0;
+    int w = 0;
+    int h = 0;
+};
+
+struct Skin {
+    bool loaded = false;
+    std::string dir;
+
+    // Layout
+    int playfield = 1;  // 0 = left, 1 = center, 2 = right
+    int laneWidth = 78;
+    int laneGap = 0;
+    Rect panelRect{0, 0, 0, 0};  // 0 width/height means "derive from lanes"
+    int laneY = 72;
+    int laneH = 568;
+    int judgeY = 640;
+    int judgeTextY = 380;
+    int comboX = 24;
+    int comboY = 150;
+
+    // Textures (nullptr = not provided)
+    SDL_Texture* panel = nullptr;
+    SDL_Texture* lane[8] = {nullptr};
+    SDL_Texture* note[8] = {nullptr};
+    SDL_Texture* glow = nullptr;
+    SDL_Texture* beam = nullptr;
+    SDL_Texture* explosion = nullptr;
+    SDL_Texture* judge = nullptr;
+    SDL_Texture* combo = nullptr;
+
+    int explosionFrames = 8;
+    int explosionFrameMs = 40;
+    int judgeFrames = 5;
+    int comboFrames = 10;
+};
+
+// Loads <dir>/skin.ini and any textures it references. Returns false when the
+// ini is missing; `out.loaded` reflects whether anything usable was found.
+bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string& error);
+void unload(Skin& skin);
+
+// Left edge of an 8 lane field. `laneBase` is 0 for 1P, 8 for 2P.
+int fieldLeft(const Skin& skin, int laneBase);
+
+// Draws a texture scaled into `dst`, tinted. No-op when `tex` is null.
+void draw(SDL_Renderer* r, SDL_Texture* tex, Rect dst, unsigned char cr = 255, unsigned char cg = 255,
+          unsigned char cb = 255, unsigned char ca = 255);
+
+// Draws one frame of a horizontal sprite sheet.
+void drawFrame(SDL_Renderer* r, SDL_Texture* tex, int frame, int frames, Rect dst,
+               unsigned char cr = 255, unsigned char cg = 255, unsigned char cb = 255,
+               unsigned char ca = 255);
+
+}  // namespace skin

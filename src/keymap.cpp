@@ -44,6 +44,7 @@ Map defaults() {
     for (int i = 0; i < kLanes; i++) {
         m.key[i] = kNoKey;
         m.button[i] = kNoButton;
+        m.button2[i] = kNoButton;
     }
 
     // 1P, LR2/IIDX style.
@@ -78,6 +79,14 @@ Map defaults() {
     m.button[7] = kBtnRightStick;
     m.button[8] = kBtnLeftStick;
     m.button[9] = kBtnDpadRight;
+
+    // Second bindings: duplicate the middle keys and the scratch, which is how
+    // 7/5 key charts are actually played on a pad.
+    m.button2[1] = kBtnLeftShoulder;   // key 1 also on L
+    m.button2[5] = kBtnA;              // key 5 also on A
+    m.button2[6] = kBtnB;              // key 6 also on B
+    m.button2[7] = kBtnX;              // key 7 also on X
+    m.button2[0] = kBtnDpadRight;      // scratch also on right d-pad
     return m;
 }
 
@@ -113,6 +122,14 @@ bool load(const std::string& path, Map& out, std::string& error) {
                 int code = kNoButton;
                 ss >> code;
                 m.button[lane] = code;
+            } else if (token == "padlabels") {
+                int flag = 0;
+                ss >> flag;
+                m.padLabels = (flag != 0) ? 1 : 0;
+            } else if (token == "button2") {
+                int code = kNoButton;
+                ss >> code;
+                m.button2[lane] = code;
             }
         }
     }
@@ -127,10 +144,13 @@ bool save(const std::string& path, const Map& map, std::string& error) {
         return false;
     }
     f << "# bms-nx keymap\n";
-    f << "# lane <n> key <SDL scancode> button <SDL controller button>\n";
+    f << "# padlabels 1 = A/B/X/Y follow the printed labels, 0 = positional\n";
+    f << "padlabels " << map.padLabels << "\n";
+    f << "# lane <n> key <SDL scancode> button <SDL controller button> [button2 <...>]\n";
     f << "# key 0 = unbound, button -1 = unbound\n";
     for (int i = 0; i < kLanes; i++)
-        f << "lane " << i << " key " << map.key[i] << " button " << map.button[i] << "\n";
+        f << "lane " << i << " key " << map.key[i] << " button " << map.button[i] << " button2 "
+          << map.button2[i] << "\n";
     return static_cast<bool>(f);
 }
 
@@ -141,10 +161,26 @@ int laneForScancode(const Map& map, int scancode) {
     return -1;
 }
 
+namespace {
+// Positional <-> labelled order for the four face buttons.
+int faceSwapped(int button) {
+    switch (button) {
+        case 0: return 1;  // A <-> B
+        case 1: return 0;
+        case 2: return 3;  // X <-> Y
+        case 3: return 2;
+        default: return button;
+    }
+}
+}  // namespace
+
 int laneForButton(const Map& map, int button) {
     if (button < 0) return -1;
-    for (int i = 0; i < kLanes; i++)
+    if (map.padLabels == 0) button = faceSwapped(button);
+    for (int i = 0; i < kLanes; i++) {
         if (map.button[i] == button) return i;
+        if (map.button2[i] == button) return i;
+    }
     return -1;
 }
 

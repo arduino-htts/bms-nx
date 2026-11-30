@@ -87,6 +87,9 @@ enum {
     SDLK_z = 122,
     SDLK_c = 99,
     SDLK_LSHIFT = 1073742049,
+    SDLK_y = 121,
+    SDLK_LEFT = 1073741904,
+    SDLK_RIGHT = 1073741903,
     SDLK_b = 98,
     SDLK_B = 98,
     SDLK_UP = 1073741904,
@@ -172,3 +175,5 @@ void SDL_PauseAudioDevice(SDL_AudioDeviceID dev, int pause_on);
 typedef int SDL_ScancodeInt;
 const char* SDL_GetScancodeName(SDL_Scancode scancode);
 const char* SDL_GameControllerGetStringForButton(SDL_GameControllerButton button);
+
+int SDL_QueryTexture(SDL_Texture* t, Uint32* format, int* access, int* w, int* h);
