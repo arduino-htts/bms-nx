@@ -150,15 +150,12 @@ bool init(SDL_Renderer* renderer) {
         return false;
     }
 
-    // A8 first: a quarter of ARGB's memory and enough for white text.
-    SDL_Texture* tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_A8, SDL_TEXTUREACCESS_STATIC,
+    // SDL2 has no single-channel alpha texture format (that arrived in SDL3), so
+    // the atlas goes up as ARGB8888. At 4096x2672 that is ~43 MB of VRAM, which
+    // is why the README asks for a full-RAM launch.
+    SDL_Texture* tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC,
                                          kWidth, kHeight);
-    bool alphaOnly = true;
-    if (!tex) {
-        tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, kWidth,
-                                kHeight);
-        alphaOnly = false;
-    }
+    constexpr bool alphaOnly = false;
     if (!tex) {
         std::snprintf(g_status, sizeof g_status, "TEXTURE FAILED");
         std::printf("font: SDL_CreateTexture failed: %s\n", SDL_GetError());
@@ -169,9 +166,8 @@ bool init(SDL_Renderer* renderer) {
 
     g_atlas = tex;
     g_ready = true;
-    std::snprintf(g_status, sizeof g_status, "%s %dx%d", alphaOnly ? "A8" : "ARGB", kWidth, kHeight);
-    std::printf("font: %s atlas %dx%d, %d glyphs from %s\n", alphaOnly ? "A8" : "ARGB", kWidth,
-                kHeight, kFontGlyphCount, source);
+    std::snprintf(g_status, sizeof g_status, "ATLAS %dx%d", kWidth, kHeight);
+    std::printf("font: atlas %dx%d, %d glyphs from %s\n", kWidth, kHeight, kFontGlyphCount, source);
     return true;
 }
 
