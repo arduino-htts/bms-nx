@@ -102,9 +102,14 @@ note 命中瞬间该轨道亮起的光柱，宽 = 轨道宽，高 = `lane_h`，�
 在 `skin.ini` 里写：
 
 ```ini
-explosion_frames = 8
-explosion_frame_ms = 40
+explosion_frames = 16
+explosion_frame_ms = 28
+explosion_size = 128,136
 ```
+
+实际默认皮肤就是这么做的：**16 帧横排，每帧 128×136**，整张 2048×136。
+导出的序列图通常是**黑底不透明**的，游戏不会替你抠黑——生成 alpha 时按亮度处理
+（黑→透明、亮的中心保留白色高光），否则命中特效会带一个黑方块。
 
 本版这两项写死在 `[layout]`？不——放在 `[textures]` 之外的 `[play]` 段也行，两种都能读。
 帧尺寸 = 图片宽 / 帧数。
