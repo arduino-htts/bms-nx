@@ -159,11 +159,26 @@ SDL_Texture* loadImage(SDL_Renderer* renderer, const std::string& path) {
 bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string& error) {
     unload(out);
     out.dir = dir;
+
     const auto ini = readIni(dir + "/skin.ini");
     if (ini.empty()) {
         error = "no skin.ini in " + dir;
         return false;
     }
+
+    auto soundKey = [&](const char* key) -> std::string {
+        const std::string value = asString(ini, key);
+        if (value.empty()) return "";
+        if (value[0] == '/') return value;
+        return dir + "/" + value;
+    };
+    out.menuBgmPath = soundKey("sounds.menu_bgm");
+    out.cursorPath = soundKey("sounds.cursor");
+    out.clearPath = soundKey("sounds.clear");
+    out.failPath = soundKey("sounds.fail");
+    out.gameoverPath = soundKey("sounds.gameover");
+    out.clearLoop = asString(ini, "sounds.clear_loop") == "1";
+    out.failLoop = asString(ini, "sounds.fail_loop") == "1";
 
     out.playfield = 1;
     const std::string pf = asString(ini, "layout.playfield");

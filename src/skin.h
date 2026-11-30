@@ -23,6 +23,15 @@ struct Skin {
     bool loaded = false;
     std::string dir;
 
+    // Sound cues declared by the skin; empty when the skin has none.
+    std::string menuBgmPath;   // loops behind the song list and the detail screen
+    std::string cursorPath;    // moving the selection
+    std::string clearPath;
+    std::string failPath;
+    std::string gameoverPath;
+    bool clearLoop = false;
+    bool failLoop = false;
+
     // Layout
     int playfield = 1;  // 0 = left, 1 = center, 2 = right
     int laneWidth = 44;     // one key column

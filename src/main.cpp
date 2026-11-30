@@ -184,6 +184,19 @@ struct App {
     std::string cachePath;
     std::vector<songdb::Entry> cache;
     std::vector<songdb::Score> scores;
+
+    // Skin sound cues.
+    wav::Sample menuBgm;
+    wav::Sample cursorSnd;
+    wav::Sample clearSnd;
+    wav::Sample failSnd;
+    wav::Sample gameoverSnd;
+    bool clearLoop = false;
+    bool failLoop = false;
+    double bgmEndMs = 0.0;      // when the looping menu track should restart
+    double cueEndMs = 0.0;      // end of a looping clear/fail cue
+    int lastCursorSound = -1;   // last row that played the cursor click
+    bool cueLooping = false;
     std::string scorePath;
     std::vector<songdb::Entry> stale;      // charts whose file changed
     std::vector<bms::Entry> foundCharts;   // everything the walk found
@@ -611,6 +624,49 @@ constexpr double kGateOutMs = 320.0;
 constexpr double kFadeMs = 220.0;
 
 double nowMs() { return static_cast<double>(SDL_GetTicks()); }
+
+double sampleMs(const wav::Sample& sample) {
+    return sample.frames > 0 ? 1000.0 * static_cast<double>(sample.frames) / 44100.0 : 0.0;
+}
+
+// The menu track loops for as long as the menus are up.
+void updateMenuBgm(App& app, bool wanted) {
+    const double len = sampleMs(app.menuBgm);
+    if (len <= 0.0) return;
+    const double now = nowMs();
+    if (!wanted) {
+        app.bgmEndMs = 0.0;
+        return;
+    }
+    if (app.bgmEndMs <= now) {
+        audio::trigger(&app.menuBgm, 1.0f, true);
+        app.bgmEndMs = now + len;
+    }
+}
+
+// Clear/fail can be looped; gameover and the cursor click are one shots.
+void playCue(App& app, wav::Sample& sample, bool loop) {
+    if (sampleMs(sample) <= 0.0) return;
+    audio::trigger(&sample, 1.0f, true);
+    app.cueLooping = loop;
+    app.cueEndMs = loop ? nowMs() + sampleMs(sample) : 0.0;
+}
+
+void updateCue(App& app) {
+    if (!app.cueLooping) return;
+    const double len = sampleMs(app.clearSnd) > 0.0 ? 0.0 : 0.0;
+    (void)len;
+    if (app.cueEndMs <= 0.0) return;
+    if (nowMs() >= app.cueEndMs) {
+        wav::Sample& sample = app.failSnd.frames > 0 ? app.failSnd : app.clearSnd;
+        if (sampleMs(sample) <= 0.0) {
+            app.cueLooping = false;
+            return;
+        }
+        audio::trigger(&sample, 1.0f, true);
+        app.cueEndMs = nowMs() + sampleMs(sample);
+    }
+}
 
 // Shutters plus banner: used for the end-of-song states and for leaving the
 // result screen, where the extra flourish is welcome.
@@ -1390,6 +1446,14 @@ void finishPlay(App& app) {
     int banner = 1;  // clear
     if (app.result.failed) banner = 2;
     else if (improved) banner = 3;  // new record outranks a plain clear
+
+    // The skin decides which cue plays; failing gets the gameover sting too.
+    if (app.result.failed) {
+        playCue(app, app.failSnd, app.failLoop);
+        if (app.gameoverSnd.frames > 0) audio::trigger(&app.gameoverSnd, 1.0f, false);
+    } else {
+        playCue(app, app.clearSnd, app.clearLoop);
+    }
     startShutter(app, static_cast<int>(Screen::Result), banner);
 }
 
@@ -2162,9 +2226,13 @@ void handlePadButton(App& app, Uint8 button) {
             app.songCursor = (app.songCursor + 1) % static_cast<int>(app.songs.size());
     } else if (button == g_menu.assist) {
         app.assistLine = !app.assistLine;
-    } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
+    } else if (button == SDL_CONTROLLER_BUTTON_START) {
+        // Plus opens the skin picker.
         refreshSkinNames(app);
         app.screen = Screen::Skins;
+    } else if (button == SDL_CONTROLLER_BUTTON_BACK) {
+        // Minus opens the key configuration.
+        app.screen = Screen::Keys;
     } else if (button == g_menu.keyConfig) {
         app.screen = Screen::Keys;
     } else if (button == g_menu.confirm || button == SDL_CONTROLLER_BUTTON_A) {
@@ -2310,6 +2378,20 @@ bool init(App& app, const std::string& root) {
         }
     }
 
+    // Skin sounds: missing files simply leave the sample empty.
+    auto loadCue = [&](const std::string& path, wav::Sample& sample) {
+        if (path.empty()) return;
+        std::string err;
+        if (!wav::load(path, sample, err)) std::printf("sound: %s\n", err.c_str());
+    };
+    loadCue(app.skin.menuBgmPath, app.menuBgm);
+    loadCue(app.skin.cursorPath, app.cursorSnd);
+    loadCue(app.skin.clearPath, app.clearSnd);
+    loadCue(app.skin.failPath, app.failSnd);
+    loadCue(app.skin.gameoverPath, app.gameoverSnd);
+    app.clearLoop = app.skin.clearLoop;
+    app.failLoop = app.skin.failLoop;
+
 #ifdef __SWITCH__
     app.cachePath = "sdmc:/switch/bms-nx/library.dat";
 #else
@@ -2445,6 +2527,20 @@ int main(int argc, char** argv) {
                     break;
                 default:
                     break;
+            }
+        }
+
+        // Menu music and the cursor click.
+        {
+            const bool menuOpen = app.screen == Screen::List || app.screen == Screen::Info ||
+                                  app.screen == Screen::Skins || app.screen == Screen::Result;
+            updateMenuBgm(app, menuOpen);
+            updateCue(app);
+
+            const int row = (app.screen == Screen::Info) ? app.chartCursor : app.songCursor;
+            if (menuOpen && row != app.lastCursorSound) {
+                app.lastCursorSound = row;
+                if (app.cursorSnd.frames > 0) audio::trigger(&app.cursorSnd, 1.0f, false);
             }
         }
 
