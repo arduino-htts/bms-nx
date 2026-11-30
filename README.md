@@ -101,7 +101,9 @@ g++ -fsyntax-only -std=c++17 -Wall -Wextra -I tools/stub -I src src/main.cpp src
 
 ## 已知限制(先记下来,别当 bug)
 
-- 谱面文本按 UTF-8 处理;**Shift-JIS 的日文标题会显示成 `?`**;
+- 字体是内置 5×7 位图:ASCII 全支持,另外认得 BMS 标题里常见的符号(★☆♪♫♥♡・〜～→←×÷…);
+  **汉字/假名仍然显示成 `?`** —— 要显示日文需要打包一套 CJK 位图字体,可以下一步做;
+- 谱面文本按 UTF-8 读取;Shift-JIS 编码的旧谱面需要先转码,否则标题会是乱码;
 - `#STOP`、BGA、`#LNTYPE`、`#BASE 62` 之外的扩展命令尚未实现;
 - 2P / DP 不支持;
 - 判定与音频在 M2/M3。
