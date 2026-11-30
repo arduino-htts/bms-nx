@@ -195,6 +195,22 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     out.glow = loadNamed("textures.note_glow");
     out.explosion = loadNamed("textures.explosion");
     out.judge = loadNamed("textures.judge");
+
+    // Individual judgement images win over the sheet.
+    {
+        static const char* kNames[5] = {"pgreat", "great", "good", "bad", "poor"};
+        for (int i = 0; i < 5; i++) {
+            const std::string named = dir + "/judge_" + kNames[i] + ".png";
+            const std::string digits = dir + "/judge_" + std::to_string(i) + ".png";
+            for (const std::string& candidate : {named, digits}) {
+                if (FILE* f = std::fopen(candidate.c_str(), "rb")) {
+                    std::fclose(f);
+                    out.judgeImg[i] = loadTexture(renderer, candidate);
+                    break;
+                }
+            }
+        }
+    }
     out.combo = loadNamed("textures.combo");
 
     // White keys (1, 3, 5, 7) and black keys (2, 4, 6) can each be drawn once
@@ -269,6 +285,7 @@ void unload(Skin& s) {
     drop(s.glow);
     drop(s.explosion);
     drop(s.judge);
+    for (int i = 0; i < 5; i++) drop(s.judgeImg[i]);
     drop(s.combo);
     s.loaded = false;
 }

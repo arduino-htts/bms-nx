@@ -623,8 +623,12 @@ void drawJudgeAndCombo(App& app, int fieldLeft, int fieldWidth) {
 
     if (visible) {
         const Uint8 alpha = static_cast<Uint8>(255.0 * std::min(1.0, fade * 2.0));
-        if (sk.loaded && sk.judge) {
-            skin::drawFrame(app.renderer, sk.judge, judgeFrameOf(p.lastJudge), sk.judgeFrames,
+        const int jf = judgeFrameOf(p.lastJudge);
+        if (sk.loaded && jf >= 0 && jf < 5 && sk.judgeImg[jf]) {
+            skin::draw(app.renderer, sk.judgeImg[jf], skin::Rect{centerX - w / 2, jy, w, h}, 255,
+                       255, 255, alpha);
+        } else if (sk.loaded && sk.judge) {
+            skin::drawFrame(app.renderer, sk.judge, jf, sk.judgeFrames,
                             skin::Rect{centerX - w / 2, jy, w, h}, 255, 255, 255, alpha);
         } else {
             font::drawTextAligned(app.renderer, centerX, jy + 16, 2, font::Align::Center,

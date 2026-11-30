@@ -109,8 +109,22 @@ explosion_frame_ms = 40
 本版这两项写死在 `[layout]`？不——放在 `[textures]` 之外的 `[play]` 段也行，两种都能读。
 帧尺寸 = 图片宽 / 帧数。
 
-### 7. 判定字体 `judge.png`
-**5 个判定文字横向排列**，顺序固定：
+### 7. 判定字体：5 张单图（推荐）或整张 `judge.png`
+
+**方式 A —— 单图（推荐，好画好改）**
+
+```
+judge_pgreat.png
+judge_great.png
+judge_good.png
+judge_bad.png
+judge_poor.png
+```
+
+也接受 `judge_0.png` … `judge_4.png` 的数字命名。**有这个就不读整张图**。
+尺寸随意，实际绘制由 `judge_size = 宽,高` 决定（默认 240,64）。
+
+**方式 B —— 整张 sprite sheet**
 
 ```
 [ PGREAT ][ GREAT ][ GOOD ][ BAD ][ POOR ]
@@ -119,6 +133,8 @@ explosion_frame_ms = 40
 ```ini
 judge_frames = 5
 ```
+
+单图优先；单图缺失时才回退到 `judge.png` 的对应帧。
 
 显示位置：以判定线为中心，`judge_y - 260` 附近，居中或按 `[layout]` 的 `judge_text_y` 覆盖。
 
@@ -141,6 +157,18 @@ judge_style = iidx   ; 或 ez2
 - combo 固定在**判定字右侧**；
 - 每次判定**颜色闪白**（160 ms 内从白色回落到本色）；
 - 打出 PGREAT 时判定字**彩虹循环**（约 900 ms）。
+
+### 尺寸与层序的其它键
+
+```ini
+[layout]
+judge_size = 240,64      ; 判定字绘制尺寸
+combo_size = 36,56       ; combo 单个数字尺寸
+explosion_size = 96,96   ; 爆炸单帧尺寸
+lane_gap = 2             ; 轨道之间的缝
+lane_inset = 0           ; 轨道左右内缩（露出背后的 panel）
+panel_layer = back       ; back = 面板在轨道下，front = 盖在轨道上
+```
 
 ### 8. Combo 数字 `combo.png`
 **10 个数字横向排列**（0–9），每个宽度 = 图片宽 / 10。

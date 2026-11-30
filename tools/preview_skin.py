@@ -173,7 +173,20 @@ def main():
             canvas.alpha_composite(scaled, (nx, y))
 
     center_x = left + field_w // 2
-    judge = open_png(args.skin / "judge.png")
+    judge_names = ["pgreat", "great", "good", "bad", "poor"]
+    single = None
+    for i, name in enumerate(judge_names):
+        single = open_png(args.skin / f"judge_{name}.png") or open_png(args.skin / f"judge_{i}.png")
+        if single:
+            break
+    if single is None:
+        single = open_png(args.skin / "judge.png")
+        if single:
+            frames = get_int(cfg, "textures", "judge_frames", 5)
+            fw = single.width // max(frames, 1)
+            idx = min(args.judge, frames - 1)
+            single = single.crop((idx * fw, 0, (idx + 1) * fw, single.height))
+    judge = single
     if judge and args.judge >= 0:
         frames = get_int(cfg, "textures", "judge_frames", 5)
         fw = judge.width // frames
