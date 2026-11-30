@@ -769,7 +769,8 @@ void beginLoad(App& app) {
     keymap::setLayout(app.keys, l.laneCount == 6 ? 5 : (l.laneCount == 16 ? 14 : 7));
 
     bga::load(app.bgaPlayer, l.chart);
-    bga::ensureBackground(app.bgaPlayer, 0.0);
+    // No video here: the loading screen shows a static image only. The looped
+    // fallback clip is reserved for charts that have no BGA at all.
     app.screen = Screen::Loading;
 }
 
@@ -802,8 +803,6 @@ void stepLoad(App& app) {
         if (SDL_GetTicks() >= deadline) break;
     }
 
-    const double elapsedMs = static_cast<double>(SDL_GetTicks()) - l.startedMs;
-    bga::tickVideo(app.bgaPlayer, elapsedMs);
 
     if (l.cursor < l.queue.size()) return;
 
@@ -879,9 +878,14 @@ void renderLoading(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
     SDL_RenderClear(app.renderer);
 
-    // Background: the chart's jacket, else the bundled clip. Covered, so the
-    // frame spans the full width and may overflow vertically.
-    bga::drawCover(app.bgaPlayer, 0, 0, kWidth, kHeight);
+    // Static background: the chart's own jacket, otherwise the skin's backdrop.
+    if (!bga::showingStage(app.bgaPlayer) && app.skin.loaded && app.skin.defBg) {
+        skin::draw(app.renderer, app.skin.defBg, skin::Rect{0, 0, kWidth, kHeight});
+    } else if (bga::showingStage(app.bgaPlayer)) {
+        bga::drawCover(app.bgaPlayer, 0, 0, kWidth, kHeight);
+    } else if (app.skin.loaded && app.skin.defBg) {
+        skin::draw(app.renderer, app.skin.defBg, skin::Rect{0, 0, kWidth, kHeight});
+    }
 
     const double progress =
         l.queue.empty() ? 1.0 : static_cast<double>(l.cursor) / static_cast<double>(l.queue.size());
