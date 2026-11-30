@@ -78,6 +78,11 @@ struct Skin {
     SDL_Texture* panel = nullptr;
     SDL_Texture* judgeLine = nullptr;  // drawn along the judgement position
     SDL_Texture* fadeTex = nullptr;    // note mask just above the judge line
+    SDL_Texture* gateTop = nullptr;    // transition shutters, top half and bottom half
+    SDL_Texture* gateBottom = nullptr;
+    SDL_Texture* clearText = nullptr;  // "Stage Clear!" / FAILED / NEW RECORD banners
+    SDL_Texture* failText = nullptr;
+    SDL_Texture* recordText = nullptr;
     // 5KEY / 7KEY / 9KEY badges for the detail screen (index 0 = 5, 1 = 7, 2 = 9).
     SDL_Texture* modeBadge[3] = {nullptr};
     // Menu artwork: one shared background, plus a dedicated result background.

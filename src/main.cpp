@@ -208,6 +208,17 @@ struct App {
     bms::Chart chart;
     std::string infoError;
 
+    // Screen transition: two shutters close over the screen, the pending action
+    // happens behind them, optionally with a banner, then they open again.
+    struct Transition {
+        enum class Phase { None, In, Hold, Out };
+        Phase phase = Phase::None;
+        double phaseStart = 0.0;
+        int targetScreen = -1;   // -1 leaves the current screen alone
+        int banner = 0;          // 0 none, 1 clear, 2 fail, 3 new record
+        bool waitForPlay = false;  // hold until the loading screen turns into play
+    } transition;
+
     // Result screen payload.
     struct Result {
         std::string title;
@@ -524,6 +535,111 @@ void renderScanning(App& app) {
     std::snprintf(line, sizeof line, "%d / %d", static_cast<int>(app.scanIndex),
                   static_cast<int>(app.stale.size()));
     font::drawText(app.renderer, 40, kHeight / 2 - 10, 1, line, 150, 190, 220);
+}
+
+constexpr double kGateInMs = 320.0;
+constexpr double kGateHoldMs = 700.0;
+constexpr double kGateOutMs = 320.0;
+
+double nowMs() { return static_cast<double>(SDL_GetTicks()); }
+
+void startTransition(App& app, int targetScreen, int banner, bool waitForPlay) {
+    App::Transition& t = app.transition;
+    t.phase = App::Transition::Phase::In;
+    t.phaseStart = nowMs();
+    t.targetScreen = targetScreen;
+    t.banner = banner;
+    t.waitForPlay = waitForPlay;
+}
+
+// Gate offset for the current phase: 0 = fully closed, 1 = off screen.
+double gateProgress(const App& app) {
+    const App::Transition& t = app.transition;
+    const double age = nowMs() - t.phaseStart;
+    switch (t.phase) {
+        case App::Transition::Phase::In:
+            return 1.0 - std::min(1.0, age / kGateInMs);
+        case App::Transition::Phase::Out:
+            return std::min(1.0, age / kGateOutMs);
+        case App::Transition::Phase::Hold:
+            return 0.0;
+        default:
+            return 1.0;
+    }
+}
+
+void updateTransition(App& app) {
+    App::Transition& t = app.transition;
+    if (t.phase == App::Transition::Phase::None) return;
+    const double age = nowMs() - t.phaseStart;
+
+    if (t.phase == App::Transition::Phase::In && age >= kGateInMs) {
+        if (t.targetScreen >= 0) app.screen = static_cast<Screen>(t.targetScreen);
+        t.phase = (t.banner != 0) ? App::Transition::Phase::Hold : App::Transition::Phase::Out;
+        t.phaseStart = nowMs();
+        if (t.waitForPlay) t.phase = App::Transition::Phase::Hold;
+        return;
+    }
+
+    if (t.phase == App::Transition::Phase::Hold) {
+        if (t.waitForPlay) {
+            // Stay shut while the song loads; opening happens when play begins.
+            if (app.screen == Screen::Loading) return;
+            t.phase = App::Transition::Phase::Out;
+            t.phaseStart = nowMs();
+            return;
+        }
+        if (age >= kGateHoldMs) {
+            t.phase = App::Transition::Phase::Out;
+            t.phaseStart = nowMs();
+        }
+        return;
+    }
+
+    if (t.phase == App::Transition::Phase::Out && age >= kGateOutMs) {
+        t.phase = App::Transition::Phase::None;
+        t.waitForPlay = false;
+        t.banner = 0;
+    }
+}
+
+void renderTransition(App& app) {
+    const App::Transition& t = app.transition;
+    if (t.phase == App::Transition::Phase::None) return;
+
+    const double p = gateProgress(app);  // 1 = open, 0 = closed
+    const int offset = static_cast<int>(p * kHeight);
+
+    // Gate 1 comes down from above, gate 2 rises from below.
+    if (app.skin.loaded && app.skin.gateTop)
+        skin::draw(app.renderer, app.skin.gateTop, skin::Rect{0, -offset, kWidth, kHeight});
+    if (app.skin.loaded && app.skin.gateBottom)
+        skin::draw(app.renderer, app.skin.gateBottom, skin::Rect{0, offset, kWidth, kHeight});
+    if (!app.skin.loaded || !app.skin.gateTop) {
+        drawRect(app.renderer, 0, -offset, kWidth, kHeight, 8, 10, 18);
+        drawRect(app.renderer, 0, offset, kWidth, kHeight, 8, 10, 18);
+    }
+
+    // Banner fades in and out during the hold.
+    if (t.banner != 0 && t.phase != App::Transition::Phase::In) {
+        SDL_Texture* banner = nullptr;
+        if (app.skin.loaded) {
+            banner = (t.banner == 1) ? app.skin.clearText
+                                      : (t.banner == 2 ? app.skin.failText : app.skin.recordText);
+        }
+        if (banner) {
+            const double age = nowMs() - t.phaseStart;
+            const double fadeIn = std::min(1.0, age / 180.0);
+            const double fadeOut = std::min(1.0, std::max(0.0, (kGateHoldMs - age) / 180.0));
+            const Uint8 alpha = static_cast<Uint8>(255.0 * std::min(fadeIn, fadeOut));
+            int tw = 0, th = 0;
+            SDL_QueryTexture(banner, nullptr, nullptr, &tw, &th);
+            if (tw > 0 && th > 0)
+                skin::draw(app.renderer, banner,
+                           skin::Rect{(kWidth - tw) / 2, (kHeight - th) / 2, tw, th}, 255, 255, 255,
+                           alpha);
+        }
+    }
 }
 
 void renderList(App& app) {
@@ -866,7 +982,8 @@ void stopPlay(App& app) {
     audio::stopAll();
     bga::shutdown(app.bgaPlayer);
     app.play = PlaySession{};
-    app.screen = Screen::Info;
+    // Leaving a song early shows the failure banner on the way out.
+    startTransition(app, static_cast<int>(Screen::List), 2, false);
 }
 
 std::string fitText(const std::string& text, int scale, int maxWidth);
@@ -1137,6 +1254,7 @@ void finishPlay(App& app) {
     app.result.failed = p.gauge <= 0.0f;
 
     // Persist the best result for this chart.
+    bool improved = false;
     {
         const std::string& path = p.chart.path;
         songdb::Score* existing = nullptr;
@@ -1153,11 +1271,13 @@ void finishPlay(App& app) {
             fresh.maxCombo = p.maxCombo;
             fresh.accuracy = acc;
             app.scores.push_back(fresh);
+            improved = true;
         } else if (p.exScore > existing->exScore) {
             existing->exScore = p.exScore;
             for (int i = 0; i < 5; i++) existing->counts[i] = p.counts[i];
             existing->maxCombo = p.maxCombo;
             existing->accuracy = acc;
+            improved = true;
         }
         songdb::saveScores(app.scorePath, app.scores);
     }
@@ -1167,7 +1287,12 @@ void finishPlay(App& app) {
     audio::stopAll();
     bga::shutdown(app.bgaPlayer);
     app.play = PlaySession{};
-    app.screen = Screen::Result;
+
+    // The result screen appears behind the shutters, with the matching banner.
+    int banner = 1;  // clear
+    if (app.result.failed) banner = 2;
+    else if (improved) banner = 3;  // new record outranks a plain clear
+    startTransition(app, static_cast<int>(Screen::Result), banner, false);
 }
 
 void updatePlay(App& app) {
@@ -1866,6 +1991,7 @@ void handlePadButton(App& app, Uint8 button) {
         const bms::Song* song = currentSong(app);
         const int charts = song ? static_cast<int>(song->charts.size()) : 0;
         if (button == g_menu.confirm) {
+            startTransition(app, -1, 0, true);
             beginLoad(app);
         } else if (button == SDL_CONTROLLER_BUTTON_DPAD_UP && charts > 0) {
             app.chartCursor = (app.chartCursor + charts - 1) % charts;
@@ -1964,7 +2090,7 @@ bool init(App& app, const std::string& root) {
         // on the first run: otherwise a fixed asset (say a transparent explosion
         // sheet) never reaches an SD card that already has the old copy.
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-        const char* kSkinVersion = "14";
+        const char* kSkinVersion = "15";
         bool needsCopy = false;
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);
@@ -2214,6 +2340,8 @@ int main(int argc, char** argv) {
                 if (app.screen == Screen::Loading) renderLoading(app);
                 break;
         }
+        updateTransition(app);
+        renderTransition(app);
         SDL_RenderPresent(app.renderer);
         SDL_Delay(8);
     }

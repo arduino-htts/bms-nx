@@ -335,6 +335,23 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
             }
         }
     }
+    {
+        struct NamedFile {
+            const char* name;
+            SDL_Texture** slot;
+        };
+        const NamedFile files[] = {
+            {"gate_1", &out.gateTop},   {"gate_2", &out.gateBottom}, {"clear", &out.clearText},
+            {"fail", &out.failText},    {"new_record", &out.recordText},
+        };
+        for (const NamedFile& file : files) {
+            const std::string path = dir + "/" + file.name + ".png";
+            if (FILE* f = std::fopen(path.c_str(), "rb")) {
+                std::fclose(f);
+                *file.slot = loadTexture(renderer, path);
+            }
+        }
+    }
     out.glow = loadNamed("textures.note_glow");
     out.explosion = loadNamed("textures.explosion");
     out.judge = loadNamed("textures.judge");
@@ -444,6 +461,11 @@ void unload(Skin& s) {
     drop(s.panel);
     drop(s.judgeLine);
     drop(s.fadeTex);
+    drop(s.gateTop);
+    drop(s.gateBottom);
+    drop(s.clearText);
+    drop(s.failText);
+    drop(s.recordText);
     for (int i = 0; i < 3; i++) drop(s.modeBadge[i]);
     drop(s.menuBg);
     drop(s.defBg);
