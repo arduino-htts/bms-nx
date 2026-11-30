@@ -617,7 +617,11 @@ std::string formatTime(double ms) {
 void scanSongs(const std::string& root, std::vector<Song>& out, int maxDepth) {
     std::vector<Entry> charts;
     scanFolder(root, charts, maxDepth);
+    groupSongs(std::move(charts), out);
+}
 
+void groupSongs(std::vector<Entry> charts, std::vector<Song>& out) {
+    out.clear();
     std::map<std::string, size_t> byFolder;
     for (Entry& entry : charts) {
         std::string folder = entry.path;

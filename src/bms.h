@@ -90,6 +90,9 @@ struct Song {
 // Groups every chart under `root` by its folder, keeping a stable name order.
 void scanSongs(const std::string& root, std::vector<Song>& out, int maxDepth = 3);
 
+// Groups already-known charts (from the cache) without touching the disk.
+void groupSongs(std::vector<Entry> charts, std::vector<Song>& out);
+
 // Parses chart text directly (used by tests).
 bool parseText(const std::string& text, const std::string& path, Chart& out, std::string& error);
 

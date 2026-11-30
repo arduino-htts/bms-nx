@@ -7,7 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Parser + formatting: no SDL, no libnx, so it also builds on a PC and is unit
 # tested there.
-add_library(bms_core src/bms.cpp src/encoding.cpp src/wav.cpp vendor/stb_vorbis.c
+add_library(bms_core src/bms.cpp src/encoding.cpp src/wav.cpp src/songdb.cpp vendor/stb_vorbis.c
     vendor/stb_image_impl.c
     vendor/pl_mpeg_impl.c)
 target_include_directories(bms_core PUBLIC src)

@@ -32,6 +32,7 @@
 #include "judge.h"
 #include "keymap.h"
 #include "skin.h"
+#include "songdb.h"
 #include "wav.h"
 
 namespace {
@@ -57,7 +58,7 @@ const char* kChartsRoot = "sdmc:/switch/bms-nx/BMS";
 const char* kChartsRoot = "BMS";
 #endif
 
-enum class Screen { List, Info, Play, Keys, Loading, Result };
+enum class Screen { List, Info, Play, Keys, Loading, Result, Scanning };
 
 // SDL reports controller *events* by position but names them by the printed
 // label, so a hardcoded index never matches the name shown to the player. The
@@ -171,6 +172,14 @@ struct App {
     };
     std::vector<ChartRow> folderRows;
     std::string folderRowsFor;
+
+    // Startup library scan.
+    std::string cachePath;
+    std::vector<songdb::Entry> cache;
+    std::vector<songdb::Entry> stale;      // charts whose file changed
+    std::vector<bms::Entry> foundCharts;   // everything the walk found
+    size_t scanIndex = 0;
+    int scanRemoved = 0;
 
     // Loading a song is spread over frames so the progress bar can move.
     struct Loader {
@@ -414,6 +423,80 @@ void updateListArtwork(App& app) {
     }
     app.jacketPath = wanted;
     if (!wanted.empty()) app.jacket = skin::loadImage(app.renderer, wanted);
+}
+
+// Re-reads a slice of the changed charts per frame so the progress bar moves.
+void stepScan(App& app) {
+    constexpr size_t kPerFrame = 8;
+    const Uint32 deadline = SDL_GetTicks() + 10;
+    while (app.scanIndex < app.stale.size()) {
+        songdb::Entry& entry = app.stale[app.scanIndex];
+        songdb::probe(entry.path, entry);
+        app.scanIndex++;
+        if ((app.scanIndex % kPerFrame) == 0 && SDL_GetTicks() >= deadline) break;
+    }
+    if (app.scanIndex < app.stale.size()) return;
+
+    // Merge: keep cached rows whose file still exists, replace/add the stale ones.
+    std::map<std::string, const songdb::Entry*> fresh;
+    for (const songdb::Entry& e : app.stale) fresh[e.path] = &e;
+
+    std::vector<songdb::Entry> merged;
+    std::map<std::string, bool> seen;
+    for (const bms::Entry& f : app.foundCharts) {
+        const auto it = fresh.find(f.path);
+        if (it != fresh.end()) {
+            merged.push_back(*it->second);
+        } else {
+            for (const songdb::Entry& e : app.cache) {
+                if (e.path == f.path) {
+                    merged.push_back(e);
+                    break;
+                }
+            }
+        }
+        seen[f.path] = true;
+    }
+    (void)seen;
+
+    app.cache.swap(merged);
+    songdb::save(app.cachePath, app.cache);
+
+    std::vector<bms::Entry> charts;
+    charts.reserve(app.cache.size());
+    for (const songdb::Entry& e : app.cache) {
+        bms::Entry entry;
+        entry.path = e.path;
+        entry.title = e.title;
+        entry.artist = e.artist;
+        charts.push_back(std::move(entry));
+    }
+    bms::groupSongs(std::move(charts), app.songs);
+    std::printf("bms-nx: %d songs after the scan (cache saved)\n",
+                static_cast<int>(app.songs.size()));
+    app.screen = Screen::List;
+}
+
+void renderScanning(App& app) {
+    SDL_SetRenderDrawColor(app.renderer, 6, 8, 14, 255);
+    SDL_RenderClear(app.renderer);
+    if (app.skin.loaded && app.skin.defBg)
+        skin::draw(app.renderer, app.skin.defBg, skin::Rect{0, 0, kWidth, kHeight});
+
+    font::drawText(app.renderer, 40, kHeight / 2 - 60, 2, "SCANNING LIBRARY", 235, 240, 255);
+
+    const size_t total = app.stale.empty() ? 1 : app.stale.size();
+    const double progress =
+        static_cast<double>(app.scanIndex) / static_cast<double>(total);
+    constexpr int kBarH = 10;
+    const int barY = kHeight - kBarH;
+    drawRect(app.renderer, 0, barY, kWidth, kBarH, 24, 28, 40);
+    drawRect(app.renderer, 0, barY, static_cast<int>(kWidth * progress), kBarH, 120, 200, 255);
+
+    char line[96];
+    std::snprintf(line, sizeof line, "%d / %d", static_cast<int>(app.scanIndex),
+                  static_cast<int>(app.stale.size()));
+    font::drawText(app.renderer, 40, kHeight / 2 - 10, 1, line, 150, 190, 220);
 }
 
 void renderList(App& app) {
@@ -1845,11 +1928,38 @@ bool init(App& app, const std::string& root) {
         }
     }
 
-    bms::scanSongs(root, app.songs, 3);
-    int chartCount = 0;
-    for (const bms::Song& song : app.songs) chartCount += static_cast<int>(song.charts.size());
-    std::printf("bms-nx: %d songs / %d charts under %s\n", static_cast<int>(app.songs.size()),
-                chartCount, root.c_str());
+#ifdef __SWITCH__
+    app.cachePath = "sdmc:/switch/bms-nx/library.dat";
+#else
+    app.cachePath = "library.dat";
+#endif
+    songdb::load(app.cachePath, app.cache);
+
+    // A plain directory walk first: it only stats files, so a library that has
+    // not changed is ready immediately from the cache.
+    bms::scanFolder(root, app.foundCharts, 3);
+    songdb::diff(app.cache, app.foundCharts, app.stale, app.scanRemoved);
+
+    std::printf("bms-nx: %d files on disk, %d cached, %d to re-read\n",
+                static_cast<int>(app.foundCharts.size()), static_cast<int>(app.cache.size()),
+                static_cast<int>(app.stale.size()));
+
+    if (app.stale.empty() && app.scanRemoved == 0 && !app.cache.empty()) {
+        std::vector<bms::Entry> charts;
+        charts.reserve(app.cache.size());
+        for (const songdb::Entry& e : app.cache) {
+            bms::Entry entry;
+            entry.path = e.path;
+            entry.title = e.title;
+            entry.artist = e.artist;
+            charts.push_back(std::move(entry));
+        }
+        bms::groupSongs(std::move(charts), app.songs);
+        std::printf("bms-nx: %d songs from the cache\n", static_cast<int>(app.songs.size()));
+    } else {
+        app.scanIndex = 0;
+        app.screen = Screen::Scanning;
+    }
     return true;
 }
 
@@ -1969,6 +2079,10 @@ int main(int argc, char** argv) {
                 break;
             case Screen::Result:
                 renderResult(app);
+                break;
+            case Screen::Scanning:
+                stepScan(app);
+                if (app.screen == Screen::Scanning) renderScanning(app);
                 break;
             case Screen::Loading:
                 stepLoad(app);
