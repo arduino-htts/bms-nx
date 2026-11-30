@@ -41,6 +41,17 @@ std::string resolveImage(const bms::Chart& chart, const std::string& declared) {
     return bms::resolveKeysound(chart, declared);  // same case-insensitive lookup
 }
 
+// True when the file starts with an MPEG-1 sequence header, i.e. it is a raw
+// elementary stream rather than a program stream.
+bool startsWithSequenceHeader(const std::string& path) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    unsigned char head[4] = {0, 0, 0, 0};
+    const size_t got = std::fread(head, 1, 4, f);
+    std::fclose(f);
+    return got == 4 && head[0] == 0 && head[1] == 0 && head[2] == 1 && head[3] == 0xB3;
+}
+
 void stopVideo(Player& player) {
     if (player.videoTexture) {
         SDL_DestroyTexture(player.videoTexture);
@@ -51,34 +62,61 @@ void stopVideo(Player& player) {
         player.videoPixels = nullptr;
     }
     if (player.video) {
-        plm_destroy(static_cast<plm_t*>(player.video));
+        if (player.videoMode == 2) plm_video_destroy(static_cast<plm_video_t*>(player.video));
+        else plm_destroy(static_cast<plm_t*>(player.video));
         player.video = nullptr;
     }
     player.videoActive = false;
+    player.videoMode = 0;
     player.videoPts = 0.0;
 }
 
 bool startVideo(Player& player, const std::string& path, double startMs) {
     stopVideo(player);
-    plm_t* plm = plm_create_with_filename(path.c_str());
-    if (!plm) return false;
-    if (!plm_has_headers(plm) || plm_get_num_video_streams(plm) == 0) {
-        plm_destroy(plm);
-        return false;
+
+    int w = 0, h = 0;
+    void* handle = nullptr;
+    int mode = 0;
+    double duration = 0.0;
+
+    if (startsWithSequenceHeader(path)) {
+        // Raw elementary stream: feed the video decoder directly.
+        plm_buffer_t* buffer = plm_buffer_create_with_filename(path.c_str());
+        if (!buffer) return false;
+        plm_video_t* video = plm_video_create_with_buffer(buffer, 1);
+        if (!video) return false;
+        w = plm_video_get_width(video);
+        h = plm_video_get_height(video);
+        handle = video;
+        mode = 2;
+    } else {
+        plm_t* plm = plm_create_with_filename(path.c_str());
+        if (!plm) return false;
+        if (!plm_has_headers(plm) || plm_get_num_video_streams(plm) == 0) {
+            plm_destroy(plm);
+            return false;
+        }
+        w = static_cast<int>(plm_get_width(plm));
+        h = static_cast<int>(plm_get_height(plm));
+        duration = plm_get_duration(plm);
+        handle = plm;
+        mode = 1;
     }
-    const int w = static_cast<int>(plm_get_width(plm));
-    const int h = static_cast<int>(plm_get_height(plm));
     if (w <= 0 || h <= 0) {
-        plm_destroy(plm);
+        if (mode == 2) plm_video_destroy(static_cast<plm_video_t*>(handle));
+        else plm_destroy(static_cast<plm_t*>(handle));
         return false;
     }
+
     SDL_Texture* tex = SDL_CreateTexture(player.renderer, SDL_PIXELFORMAT_RGBA32,
                                          SDL_TEXTUREACCESS_STREAMING, w, h);
     if (!tex) {
-        plm_destroy(plm);
+        if (mode == 2) plm_video_destroy(static_cast<plm_video_t*>(handle));
+        else plm_destroy(static_cast<plm_t*>(handle));
         return false;
     }
-    player.video = plm;
+    player.video = handle;
+    player.videoMode = mode;
     player.videoTexture = tex;
     player.videoWidth = w;
     player.videoHeight = h;
@@ -86,7 +124,8 @@ bool startVideo(Player& player, const std::string& path, double startMs) {
     player.videoStartMs = startMs;
     player.videoPts = 0.0;
     player.videoActive = player.videoPixels != nullptr;
-    std::printf("bga: video %s (%dx%d, %.1fs)\n", path.c_str(), w, h, plm_get_duration(plm));
+    std::printf("bga: video %s (%dx%d%s%s)\n", path.c_str(), w, h, duration > 0 ? "" : "",
+                mode == 2 ? ", raw elementary stream" : ", program stream");
     return player.videoActive;
 }
 
@@ -94,12 +133,13 @@ bool startVideo(Player& player, const std::string& path, double startMs) {
 // The guard keeps a stalled video from spinning.
 void pumpVideo(Player& player, double nowMs) {
     if (!player.videoActive || !player.video || !player.videoTexture) return;
-    plm_t* plm = static_cast<plm_t*>(player.video);
     const double targetSeconds = (nowMs - player.videoStartMs) / 1000.0;
 
     plm_frame_t* latest = nullptr;
     for (int guard = 0; guard < 240; guard++) {
-        plm_frame_t* frame = plm_decode_video(plm);
+        plm_frame_t* frame = (player.videoMode == 2)
+                                 ? plm_video_decode(static_cast<plm_video_t*>(player.video))
+                                 : plm_decode_video(static_cast<plm_t*>(player.video));
         if (!frame) break;
         latest = frame;
         if (frame->time >= targetSeconds) break;

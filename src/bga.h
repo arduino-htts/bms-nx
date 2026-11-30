@@ -35,6 +35,9 @@ struct Player {
     double videoStartMs = 0.0;
     double videoPts = 0.0;
     bool videoActive = false;
+    // 0 = none, 1 = MPEG program stream (demuxer), 2 = raw elementary stream
+    // (video decoder fed directly, which is how most BMS .mpg files are stored).
+    int videoMode = 0;
 };
 
 void init(Player& player, SDL_Renderer* renderer);
