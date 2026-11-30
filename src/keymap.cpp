@@ -2,7 +2,6 @@
 
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <fstream>
 #include <sstream>
 
@@ -18,12 +17,14 @@ constexpr int kScancodeC = 6;
 constexpr int kScancodeF = 9;
 constexpr int kScancodeV = 25;
 constexpr int kScancodeLShift = 225;
+constexpr int kScancodeRShift = 229;
 constexpr int kScancodeK = 14;
 constexpr int kScancodeL = 15;
-constexpr int kScancodeRShift = 229;
 constexpr int kScancodeSemicolon = 51;
 constexpr int kScancodeApostrophe = 52;
 constexpr int kScancodeComma = 54;
+constexpr int kScancodePeriod = 55;
+constexpr int kScancodeSlash = 56;
 
 // SDL_GameControllerButton numbers.
 constexpr int kBtnA = 0;
@@ -37,62 +38,73 @@ constexpr int kBtnDpadRight = 14;
 constexpr int kBtnLeftStick = 7;
 constexpr int kBtnRightStick = 8;
 
+// Positional <-> labelled order for the four face buttons.
+int faceSwapped(int button) {
+    switch (button) {
+        case 0: return 1;  // A <-> B
+        case 1: return 0;
+        case 2: return 3;  // X <-> Y
+        case 3: return 2;
+        default: return button;
+    }
+}
+
 }  // namespace
 
 Map defaults() {
     Map m{};
     for (int i = 0; i < kLanes; i++) {
-        m.key[i] = kNoKey;
-        m.button[i] = kNoButton;
-        m.button2[i] = kNoButton;
-        m.axis[i] = -1;
-        m.axisDir[i] = 0;
+        for (int j = 0; j < kMaxPerLane; j++) {
+            m.keys[i][j] = kNoKey;
+            m.buttons[i][j] = kNoButton;
+        }
+        for (int j = 0; j < 2; j++) {
+            m.axes[i][j] = -1;
+            m.axisDirs[i][j] = 0;
+        }
     }
+    m.padLabels = 0;
+    m.layout = 7;
 
-    // 1P, LR2/IIDX style.
-    m.key[0] = kScancodeLShift;  // scratch
-    m.key[1] = kScancodeZ;
-    m.key[2] = kScancodeS;
-    m.key[3] = kScancodeX;
-    m.key[4] = kScancodeD;
-    m.key[5] = kScancodeC;
-    m.key[6] = kScancodeF;
-    m.key[7] = kScancodeV;
+    // 1P, LR2/IIDX style, with the scratch reachable from either shift.
+    addKey(m, 0, kScancodeLShift);
+    addKey(m, 0, kScancodeRShift);
+    addKey(m, 1, kScancodeZ);
+    addKey(m, 2, kScancodeS);
+    addKey(m, 3, kScancodeX);
+    addKey(m, 4, kScancodeD);
+    addKey(m, 5, kScancodeC);
+    addKey(m, 6, kScancodeF);
+    addKey(m, 7, kScancodeV);
 
-    // 2P side (double play) on the right hand.
-    m.key[8] = kScancodeRShift;
-    m.key[9] = kScancodeK;
-    m.key[10] = kScancodeL;
-    m.key[11] = kScancodeSemicolon;
-    m.key[12] = kScancodeApostrophe;
-    m.key[13] = kScancodeComma;
-    m.key[14] = 55;  // SDL_SCANCODE_PERIOD
-    m.key[15] = 56;  // SDL_SCANCODE_SLASH
+    // 2P side on the right hand.
+    addKey(m, 8, kScancodeRShift);
+    addKey(m, 9, kScancodeK);
+    addKey(m, 10, kScancodeL);
+    addKey(m, 11, kScancodeSemicolon);
+    addKey(m, 12, kScancodeApostrophe);
+    addKey(m, 13, kScancodeComma);
+    addKey(m, 14, kScancodePeriod);
+    addKey(m, 15, kScancodeSlash);
 
-    // Pad: face buttons + shoulders + stick clicks, so seven keys are reachable
-    // without moving the thumbs far.
-    m.button[0] = kBtnDpadLeft;  // scratch
-    m.button[1] = kBtnA;
-    m.button[2] = kBtnB;
-    m.button[3] = kBtnX;
-    m.button[4] = kBtnY;
-    m.button[5] = kBtnLeftShoulder;
-    m.button[6] = kBtnRightShoulder;
-    m.button[7] = kBtnRightStick;
-    m.button[8] = kBtnLeftStick;
-    m.button[9] = kBtnDpadRight;
+    // Pad: face buttons, shoulders and stick clicks, with duplicates on the
+    // middle keys and the scratch the way 7/5 key layouts are actually played.
+    addButton(m, 0, kBtnDpadLeft);
+    addButton(m, 0, kBtnDpadRight);
+    addButton(m, 1, kBtnA);
+    addButton(m, 1, kBtnLeftShoulder);
+    addButton(m, 2, kBtnB);
+    addButton(m, 3, kBtnX);
+    addButton(m, 4, kBtnY);
+    addButton(m, 5, kBtnA);
+    addButton(m, 5, kBtnLeftShoulder);
+    addButton(m, 6, kBtnB);
+    addButton(m, 6, kBtnRightShoulder);
+    addButton(m, 7, kBtnX);
+    addButton(m, 7, kBtnRightStick);
+    addButton(m, 8, kBtnLeftStick);
 
-    // Second bindings: duplicate the middle keys and the scratch, which is how
-    // 7/5 key charts are actually played on a pad.
-    m.button2[1] = kBtnLeftShoulder;   // key 1 also on L
-    m.button2[5] = kBtnA;              // key 5 also on A
-    m.button2[6] = kBtnB;              // key 6 also on B
-    m.button2[7] = kBtnX;              // key 7 also on X
-    m.button2[0] = kBtnDpadRight;      // scratch also on right d-pad
-
-    // Stick directions bound to the scratch, which is the natural fit on a pad.
-    m.axis[0] = 0;   // left stick X
-    m.axisDir[0] = -1;
+    addAxis(m, 0, 0, -1);  // left stick left fires the scratch
     return m;
 }
 
@@ -100,51 +112,50 @@ bool load(const std::string& path, Map& out, std::string& error) {
     (void)error;  // a missing file is not an error: defaults apply
     std::ifstream f(path);
     if (!f) {
-        // Missing file is not an error: defaults apply and get written on exit.
         out = defaults();
         return false;
     }
     Map m = defaults();
+    for (int i = 0; i < kLanes; i++) clearLane(m, i);
+
     std::string line;
     while (std::getline(f, line)) {
         std::istringstream ss(line);
-        std::string first;
-        ss >> first;
-        if (first.empty() || first[0] == '#') continue;
-        int lane = -1;
-        if (first == "lane") {
-            ss >> lane;
-        } else {
-            lane = std::atoi(first.c_str());
-        }
-        if (lane < 0 || lane >= kLanes) continue;
         std::string token;
-        while (ss >> token) {
-            if (token == "key") {
+        ss >> token;
+        if (token.empty() || token[0] == '#') continue;
+        if (token == "layout") {
+            int v = 7;
+            ss >> v;
+            m.layout = (v == 5 || v == 7 || v == 10 || v == 14) ? v : 7;
+            continue;
+        }
+        if (token == "padlabels") {
+            int v = 0;
+            ss >> v;
+            m.padLabels = (v != 0) ? 1 : 0;
+            continue;
+        }
+        int lane = -1;
+        if (token == "lane") ss >> lane;
+        else lane = std::atoi(token.c_str());
+        if (lane < 0 || lane >= kLanes) continue;
+
+        clearLane(m, lane);
+        std::string what;
+        while (ss >> what) {
+            if (what == "key") {
                 int code = kNoKey;
                 ss >> code;
-                m.key[lane] = code;
-            } else if (token == "button") {
+                addKey(m, lane, code);
+            } else if (what == "button" || what == "button2") {
                 int code = kNoButton;
                 ss >> code;
-                m.button[lane] = code;
-            } else if (token == "padlabels") {
-                int flag = 0;
-                ss >> flag;
-                m.padLabels = (flag != 0) ? 1 : 0;
-            } else if (token == "axis") {
-                int a = -1, d = 0;
-                ss >> a >> d;
-                m.axis[lane] = a;
-                m.axisDir[lane] = (d >= 0) ? 1 : -1;
-            } else if (token == "layout") {
-                int v = 7;
-                ss >> v;
-                m.layout = v;
-            } else if (token == "button2") {
-                int code = kNoButton;
-                ss >> code;
-                m.button2[lane] = code;
+                addButton(m, lane, code);
+            } else if (what == "axis") {
+                int axis = -1, dir = 0;
+                ss >> axis >> dir;
+                addAxis(m, lane, axis, dir);
             }
         }
     }
@@ -159,57 +170,92 @@ bool save(const std::string& path, const Map& map, std::string& error) {
         return false;
     }
     f << "# bms-nx keymap\n";
+    f << "# layout 5 | 7 | 10 | 14\n";
     f << "# padlabels 1 = A/B/X/Y follow the printed labels, 0 = positional\n";
-    f << "padlabels " << map.padLabels << "\n";
-    f << "# layout 5 | 7 | 10 | 14 sets how many lanes the config screen edits\n";
+    f << "# lane <n> [key <scancode>]... [button <button>]... [axis <axis> <dir>]...\n";
     f << "layout " << map.layout << "\n";
-    f << "# lane <n> key <scancode> button <button> button2 <button> axis <axis> <dir>\n";
-    f << "# key 0 = unbound, button -1 = unbound\n";
-    for (int i = 0; i < kLanes; i++)
-        f << "lane " << i << " key " << map.key[i] << " button " << map.button[i] << " button2 "
-          << map.button2[i] << " axis " << map.axis[i] << " " << map.axisDir[i] << "\n";
+    f << "padlabels " << map.padLabels << "\n";
+    for (int i = 0; i < kLanes; i++) {
+        f << "lane " << i;
+        for (int j = 0; j < map.keyCount[i]; j++) f << " key " << map.keys[i][j];
+        for (int j = 0; j < map.buttonCount[i]; j++) f << " button " << map.buttons[i][j];
+        for (int j = 0; j < map.axisCount[i]; j++)
+            f << " axis " << map.axes[i][j] << " " << map.axisDirs[i][j];
+        f << "\n";
+    }
     return static_cast<bool>(f);
 }
 
 int laneForScancode(const Map& map, int scancode) {
     if (scancode == kNoKey) return -1;
     for (int i = 0; i < kLanes; i++)
-        if (map.key[i] == scancode) return i;
-    return -1;
-}
-
-namespace {
-// Positional <-> labelled order for the four face buttons.
-int faceSwapped(int button) {
-    switch (button) {
-        case 0: return 1;  // A <-> B
-        case 1: return 0;
-        case 2: return 3;  // X <-> Y
-        case 3: return 2;
-        default: return button;
-    }
-}
-}  // namespace
-
-int laneForAxis(const Map& map, int axis, int value) {
-    if (axis < 0) return -1;
-    constexpr int kThreshold = 16000;  // roughly half deflection
-    for (int i = 0; i < kLanes; i++) {
-        if (map.axis[i] != axis) continue;
-        if (map.axisDir[i] >= 0 && value > kThreshold) return i;
-        if (map.axisDir[i] < 0 && value < -kThreshold) return i;
-    }
+        for (int j = 0; j < map.keyCount[i]; j++)
+            if (map.keys[i][j] == scancode) return i;
     return -1;
 }
 
 int laneForButton(const Map& map, int button) {
     if (button < 0) return -1;
-    if (map.padLabels == 0) button = faceSwapped(button);
+    const int wanted = (map.padLabels == 0) ? faceSwapped(button) : button;
+    for (int i = 0; i < kLanes; i++)
+        for (int j = 0; j < map.buttonCount[i]; j++)
+            if (map.buttons[i][j] == wanted) return i;
+    return -1;
+}
+
+int laneForAxis(const Map& map, int axis, int value) {
+    if (axis < 0) return -1;
+    constexpr int kThreshold = 16000;  // roughly half deflection
     for (int i = 0; i < kLanes; i++) {
-        if (map.button[i] == button) return i;
-        if (map.button2[i] == button) return i;
+        for (int j = 0; j < map.axisCount[i]; j++) {
+            if (map.axes[i][j] != axis) continue;
+            if (map.axisDirs[i][j] >= 0 && value > kThreshold) return i;
+            if (map.axisDirs[i][j] < 0 && value < -kThreshold) return i;
+        }
     }
     return -1;
+}
+
+void addKey(Map& map, int lane, int scancode) {
+    if (lane < 0 || lane >= kLanes || scancode == kNoKey) return;
+    for (int j = 0; j < map.keyCount[lane]; j++)
+        if (map.keys[lane][j] == scancode) return;
+    if (map.keyCount[lane] >= kMaxPerLane) return;
+    map.keys[lane][map.keyCount[lane]++] = scancode;
+}
+
+void addButton(Map& map, int lane, int button) {
+    if (lane < 0 || lane >= kLanes || button < 0) return;
+    for (int j = 0; j < map.buttonCount[lane]; j++)
+        if (map.buttons[lane][j] == button) return;
+    if (map.buttonCount[lane] >= kMaxPerLane) return;
+    map.buttons[lane][map.buttonCount[lane]++] = button;
+}
+
+void addAxis(Map& map, int lane, int axis, int dir) {
+    if (lane < 0 || lane >= kLanes || axis < 0) return;
+    const int d = (dir >= 0) ? 1 : -1;
+    for (int j = 0; j < map.axisCount[lane]; j++)
+        if (map.axes[lane][j] == axis && map.axisDirs[lane][j] == d) return;
+    if (map.axisCount[lane] >= 2) return;
+    map.axes[lane][map.axisCount[lane]] = axis;
+    map.axisDirs[lane][map.axisCount[lane]] = d;
+    map.axisCount[lane]++;
+}
+
+void clearLane(Map& map, int lane) {
+    if (lane < 0 || lane >= kLanes) return;
+    map.keyCount[lane] = 0;
+    map.buttonCount[lane] = 0;
+    map.axisCount[lane] = 0;
+    for (int j = 0; j < kMaxPerLane; j++) {
+        map.keys[lane][j] = kNoKey;
+        map.buttons[lane][j] = kNoButton;
+    }
+    for (int j = 0; j < 2; j++) {
+        map.axes[lane][j] = -1;
+        map.axisDirs[lane][j] = 0;
+    }
 }
 
 }  // namespace keymap

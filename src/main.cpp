@@ -267,24 +267,41 @@ void renderKeys(App& app) {
             (i == 0) ? "1P SCRATCH" : (i == 8) ? "2P SCRATCH"
                      : (i < 8) ? ("1P KEY " + std::to_string(i)) : ("2P KEY " + std::to_string(i - 8));
         font::drawText(app.renderer, 40, y, 1, label, 220, 230, 250);
-        const bool listeningKey = (app.listenLane == i && !app.listenButton);
+        const bool listeningKey = (app.listenLane == i && !app.listenButton && !app.listenAxis);
         const bool listeningBtn = (app.listenLane == i && app.listenButton);
+        const bool listeningAxis = (app.listenLane == i && app.listenAxis);
+
+        std::string keys;
+        for (int j = 0; j < app.keys.keyCount[i]; j++) {
+            if (!keys.empty()) keys += " ";
+            keys += keyName(app.keys.keys[i][j]);
+        }
+        std::string buttons;
+        for (int j = 0; j < app.keys.buttonCount[i]; j++) {
+            if (!buttons.empty()) buttons += " ";
+            buttons += buttonName(app.keys.buttons[i][j]);
+        }
+        std::string axes;
+        for (int j = 0; j < app.keys.axisCount[i]; j++) {
+            if (!axes.empty()) axes += " ";
+            axes += "A" + std::to_string(app.keys.axes[i][j]) +
+                    (app.keys.axisDirs[i][j] < 0 ? "-" : "+");
+        }
+        if (keys.empty()) keys = "-";
+        if (buttons.empty()) buttons = "-";
+        if (axes.empty()) axes = "-";
+
         font::drawText(app.renderer, 200, y, 1,
-                       listeningKey ? std::string("<PRESS A KEY>") : keyName(app.keys.key[i]),
+                       listeningKey ? std::string("<PRESS A KEY>") : keys,
                        listeningKey ? 255 : 200, listeningKey ? 220 : 220,
                        listeningKey ? 120 : 240);
-        font::drawText(app.renderer, 560, y, 1,
-                       listeningBtn ? std::string("<PRESS A BUTTON>") : buttonName(app.keys.button[i]),
+        font::drawText(app.renderer, 520, y, 1,
+                       listeningBtn ? std::string("<PRESS A BUTTON>") : buttons,
                        listeningBtn ? 255 : 200, listeningBtn ? 220 : 220,
                        listeningBtn ? 120 : 240);
-        const bool listeningAxis = (app.listenLane == i && app.listenAxis);
-        std::string axisText = "-";
-        if (listeningAxis) axisText = "<MOVE A STICK>";
-        else if (app.keys.axis[i] >= 0)
-            axisText = "A" + std::to_string(app.keys.axis[i]) +
-                       (app.keys.axisDir[i] < 0 ? "-" : "+");
-        font::drawText(app.renderer, 760, y, 1, axisText, listeningAxis ? 255 : 190,
-                       listeningAxis ? 220 : 190, listeningAxis ? 120 : 220);
+        font::drawText(app.renderer, 760, y, 1, listeningAxis ? std::string("<MOVE A STICK>") : axes,
+                       listeningAxis ? 255 : 190, listeningAxis ? 220 : 190,
+                       listeningAxis ? 120 : 220);
     }
 
     font::drawText(app.renderer, 40, 620, 1,
@@ -807,8 +824,8 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
         return;
     }
     if (app.screen == Screen::Keys) {
-        if (app.listenLane >= 0 && !app.listenButton) {
-            app.keys.key[app.listenLane] = scancode;
+        if (app.listenLane >= 0 && !app.listenButton && !app.listenAxis) {
+            keymap::addKey(app.keys, app.listenLane, scancode);
             app.listenLane = -1;
             saveKeymap(app);
             return;
@@ -869,7 +886,7 @@ void handlePadButton(App& app, Uint8 button) {
                     default: break;
                 }
             }
-            app.keys.button[app.listenLane] = recorded;
+            keymap::addButton(app.keys, app.listenLane, recorded);
             app.listenLane = -1;
             saveKeymap(app);
             return;
@@ -890,11 +907,7 @@ void handlePadButton(App& app, Uint8 button) {
             app.listenLane = app.keyCursor;
             app.listenButton = true;
         } else if (button == SDL_CONTROLLER_BUTTON_X) {
-            app.keys.key[app.keyCursor] = keymap::kNoKey;
-            app.keys.button[app.keyCursor] = keymap::kNoButton;
-            app.keys.button2[app.keyCursor] = keymap::kNoButton;
-            app.keys.axis[app.keyCursor] = -1;
-            app.keys.axisDir[app.keyCursor] = 0;
+            keymap::clearLane(app.keys, app.keyCursor);
             saveKeymap(app);
         } else if (button == SDL_CONTROLLER_BUTTON_B) {
             app.keys.padLabels = app.keys.padLabels ? 0 : 1;
@@ -1066,8 +1079,8 @@ int main(int argc, char** argv) {
                         if (app.listenLane >= 0 && app.listenAxis) {
                             constexpr int kThreshold = 16000;
                             if (value > kThreshold || value < -kThreshold) {
-                                app.keys.axis[app.listenLane] = axis;
-                                app.keys.axisDir[app.listenLane] = value < 0 ? -1 : 1;
+                                keymap::addAxis(app.keys, app.listenLane, axis,
+                                                value < 0 ? -1 : 1);
                                 app.listenLane = -1;
                                 app.listenAxis = false;
                                 saveKeymap(app);
