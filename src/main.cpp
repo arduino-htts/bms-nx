@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+
+#include <sys/stat.h>
 #include <string>
 #include <vector>
 
@@ -423,7 +425,14 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     const int judgeY = textured ? sk.judgeY : kJudgeLineY;
     const int laneY = textured ? sk.laneY : 0;
     const int laneH = textured ? sk.laneH : judgeY;
-    const int fieldWidth = textured ? (8 * sk.laneWidth) : kFieldWidth;
+    auto skinLaneX = [&](int slot) -> int {
+        return (slot <= 0) ? left : (left + sk.scratchWidth + (slot - 1) * sk.laneWidth);
+    };
+    auto skinLaneW = [&](int slot) -> int {
+        return (slot <= 0) ? sk.scratchWidth : sk.laneWidth;
+    };
+    const int fieldWidth =
+        textured ? (sk.scratchWidth + 7 * sk.laneWidth) : kFieldWidth;
     PlaySession& p = app.play;
 
     if (textured && sk.panel) {
@@ -435,8 +444,8 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     }
 
     for (int slot = 0; slot < 8; slot++) {
-        const int x = textured ? (left + slot * sk.laneWidth) : (left + laneOffset(slot));
-        const int w = textured ? (sk.laneWidth - 2) : laneWidthOf(slot);
+        const int x = textured ? skinLaneX(slot) : (left + laneOffset(slot));
+        const int w = textured ? (skinLaneW(slot) - 2) : laneWidthOf(slot);
 
         if (textured && sk.lane[slot]) {
             skin::draw(app.renderer, sk.lane[slot], skin::Rect{x, laneY, w, laneH});
@@ -471,10 +480,11 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         if (p.judged.size() == p.chart.notes.size() && p.judged[idx]) continue;
 
         const int slot = n.lane - laneBase;
-        const int x = textured ? (left + slot * sk.laneWidth) : (left + laneOffset(slot));
-        const int w = textured ? (sk.laneWidth - 14) : (laneWidthOf(slot) - 6);
+        const int x = textured ? skinLaneX(slot) : (left + laneOffset(slot));
+        const int laneW = textured ? skinLaneW(slot) : laneWidthOf(slot);
+        const int w = textured ? (laneW - 8) : (laneW - 6);
         const int noteH = textured ? 20 : 18;
-        const int nx = x + (laneWidthOf(slot) - w) / 2;
+        const int nx = x + (laneW - w) / 2;
         const int y = judgeY - static_cast<int>(delta * kPixelsPerMs) - noteH / 2;
         if (y < laneY || y > judgeY + 8) continue;
 
@@ -765,6 +775,37 @@ bool init(App& app, const std::string& root) {
     }
 
 #ifdef __SWITCH__
+    // The bundled default skin lives in romfs; copy it to the SD card once so it
+    // can be edited there.
+    {
+        static const char* kFiles[] = {"skin.ini", "panel.png", "lane.png", "lane_scratch.png",
+                                       "note.png", "note_scratch.png", "note_glow.png", "beam.png",
+                                       "explosion.png", "judge.png", "combo.png"};
+        const std::string target = "sdmc:/switch/bms-nx/skins/default/";
+        if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
+            std::fclose(probe);
+        } else {
+            mkdir("sdmc:/switch/bms-nx/skins", 0777);
+            mkdir(target.c_str(), 0777);
+            for (const char* file : kFiles) {
+                const std::string from = std::string("romfs:/skins/default/") + file;
+                const std::string to = target + file;
+                FILE* src = std::fopen(from.c_str(), "rb");
+                if (!src) continue;
+                FILE* dst = std::fopen(to.c_str(), "wb");
+                if (dst) {
+                    char buffer[4096];
+                    size_t n = 0;
+                    while ((n = std::fread(buffer, 1, sizeof buffer, src)) > 0)
+                        std::fwrite(buffer, 1, n, dst);
+                    std::fclose(dst);
+                }
+                std::fclose(src);
+            }
+            std::printf("skin: copied the bundled default skin to the SD card\n");
+        }
+    }
+
     app.keymapPath = "sdmc:/switch/bms-nx/keymap.txt";
 #else
     app.keymapPath = "keymap.txt";
@@ -788,10 +829,10 @@ bool init(App& app, const std::string& root) {
         std::string name;
         std::getline(sel, name);
         while (!name.empty() && (name.back() == '\r' || name.back() == ' ')) name.pop_back();
-        if (!name.empty()) {
-            std::string err;
-            if (!skin::load(app.renderer, app.skinDir + name, app.skin, err))
-                std::printf("skin: %s\n", err.c_str());
+        if (name.empty()) name = "default";
+        std::string err;
+        if (!skin::load(app.renderer, app.skinDir + name, app.skin, err)) {
+            std::printf("skin: %s (using built-in drawing)\n", err.c_str());
         }
     }
 

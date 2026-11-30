@@ -84,6 +84,14 @@ SDL_Texture* loadTexture(SDL_Renderer* renderer, const std::string& path) {
 
 // Tries "<name>_<lane>.png" then "<name>.png".
 SDL_Texture* loadPerLane(SDL_Renderer* r, const std::string& dir, const std::string& base, int lane) {
+    // Lane 0 is the scratch and gets its own name first.
+    if (lane == 0) {
+        const std::string scratch = dir + "/" + base + "_scratch.png";
+        if (FILE* f = std::fopen(scratch.c_str(), "rb")) {
+            std::fclose(f);
+            return loadTexture(r, scratch);
+        }
+    }
     const std::string numbered = dir + "/" + base + "_" + std::to_string(lane) + ".png";
     if (FILE* f = std::fopen(numbered.c_str(), "rb")) {
         std::fclose(f);
@@ -124,6 +132,7 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     else if (pf == "right") out.playfield = 2;
 
     out.laneWidth = asInt(ini, "layout.lane_width", out.laneWidth);
+    out.scratchWidth = asInt(ini, "layout.scratch_width", out.scratchWidth);
     out.laneGap = asInt(ini, "layout.lane_gap", out.laneGap);
     out.laneY = asInt(ini, "layout.lane_y", out.laneY);
     out.laneH = asInt(ini, "layout.lane_h", out.laneH);

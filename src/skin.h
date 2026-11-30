@@ -25,7 +25,8 @@ struct Skin {
 
     // Layout
     int playfield = 1;  // 0 = left, 1 = center, 2 = right
-    int laneWidth = 78;
+    int laneWidth = 44;     // one key column
+    int scratchWidth = 72;  // the scratch column is wider
     int laneGap = 0;
     Rect panelRect{0, 0, 0, 0};  // 0 width/height means "derive from lanes"
     int laneY = 72;
