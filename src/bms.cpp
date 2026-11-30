@@ -636,10 +636,35 @@ void scanSongs(const std::string& root, std::vector<Song>& out, int maxDepth) {
         }
     }
 
-    // Titles come from the charts themselves; the detail screen lists the rest.
+    // The song title is whatever every chart in the folder shares: the difficulty
+    // suffix ("[SP NORMAL]", "~another~") is what differs, so the common prefix
+    // is the song's own name.
     for (Song& song : out) {
+        std::string common;
+        bool first = true;
         for (const Entry& chart : song.charts) {
-            if (song.title.empty() && !chart.title.empty()) song.title = chart.title;
+            if (chart.title.empty()) continue;
+            if (first) {
+                common = chart.title;
+                first = false;
+                continue;
+            }
+            size_t n = 0;
+            while (n < common.size() && n < chart.title.size() && common[n] == chart.title[n]) n++;
+            common.resize(n);
+        }
+        // Trailing separators are part of the differing suffix, not the name.
+        while (!common.empty()) {
+            const char c = common.back();
+            if (c == ' ' || c == '-' || c == '[' || c == '(' || c == '~' || c == '_' || c == '/') {
+                common.pop_back();
+                continue;
+            }
+            break;
+        }
+        song.title = common;
+
+        for (const Entry& chart : song.charts) {
             if (song.artist.empty() && !chart.artist.empty()) song.artist = chart.artist;
         }
         if (song.title.empty()) {
