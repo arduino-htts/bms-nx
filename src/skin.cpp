@@ -82,8 +82,11 @@ SDL_Texture* loadTexture(SDL_Renderer* renderer, const std::string& path) {
     return tex;
 }
 
-// Tries "<name>_<lane>.png" then "<name>.png".
-SDL_Texture* loadPerLane(SDL_Renderer* r, const std::string& dir, const std::string& base, int lane) {
+// Tries only the lane-specific files: "<name>_scratch.png" for the scratch and
+// "<name>_<lane>.png" otherwise. The generic "<name>.png" is deliberately not
+// used here, so white/black parity can fill lanes before the generic art does.
+SDL_Texture* loadLaneSpecific(SDL_Renderer* r, const std::string& dir, const std::string& base,
+                              int lane) {
     // Lane 0 is the scratch and gets its own name first.
     if (lane == 0) {
         const std::string scratch = dir + "/" + base + "_scratch.png";
@@ -97,6 +100,11 @@ SDL_Texture* loadPerLane(SDL_Renderer* r, const std::string& dir, const std::str
         std::fclose(f);
         return loadTexture(r, numbered);
     }
+    return nullptr;
+}
+
+// Generic "<name>.png", used only after parity has had its turn.
+SDL_Texture* loadGeneric(SDL_Renderer* r, const std::string& dir, const std::string& base) {
     const std::string plain = dir + "/" + base + ".png";
     if (FILE* f = std::fopen(plain.c_str(), "rb")) {
         std::fclose(f);
@@ -199,9 +207,9 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     if (asString(ini, "textures.panel").empty()) out.panel = nullptr;
 
     for (int lane = 0; lane < 8; lane++) {
-        out.lane[lane] = loadPerLane(renderer, dir, "lane", lane);
-        out.note[lane] = loadPerLane(renderer, dir, "note", lane);
-        out.beam[lane] = loadPerLane(renderer, dir, "beam", lane);
+        out.lane[lane] = loadLaneSpecific(renderer, dir, "lane", lane);
+        out.note[lane] = loadLaneSpecific(renderer, dir, "note", lane);
+        out.beam[lane] = loadLaneSpecific(renderer, dir, "beam", lane);
     }
 
     auto loadNamed = [&](const char* key) -> SDL_Texture* {
@@ -271,6 +279,19 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
         for (int lane = 1; lane <= 7; lane++) {
             if (out.beam[lane]) continue;
             out.beam[lane] = (lane % 2 == 1) ? white : black;
+        }
+    }
+
+    // Anything still missing (or if there was no per-lane art at all) uses the
+    // generic image, which is the last resort rather than the first.
+    {
+        SDL_Texture* laneGeneric = loadGeneric(renderer, dir, "lane");
+        SDL_Texture* noteGeneric = loadGeneric(renderer, dir, "note");
+        SDL_Texture* beamGeneric = loadGeneric(renderer, dir, "beam");
+        for (int lane = 0; lane < 8; lane++) {
+            if (!out.lane[lane]) out.lane[lane] = laneGeneric;
+            if (!out.note[lane]) out.note[lane] = noteGeneric;
+            if (!out.beam[lane]) out.beam[lane] = beamGeneric;
         }
     }
 
