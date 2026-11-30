@@ -862,7 +862,6 @@ void renderPlay(App& app) {
     std::snprintf(line, sizeof line, "%.2f%%", accuracy);
     font::drawText(app.renderer, textX, hudY + 82, 1, line, 235, 240, 255);
 
-    drawFooter(app, p.autoplay ? "B/PLUS: STOP   MINUS: PLAY MODE" : "B/PLUS: STOP   MINUS: AUTOPLAY");
 }
 
 // -------------------------------------------------------------------- input
