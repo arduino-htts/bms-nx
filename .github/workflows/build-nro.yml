@@ -1,0 +1,83 @@
+name: build-nro
+
+# Two jobs:
+#   tests — compiles the BMS parser on a plain ubuntu runner and runs its tests
+#   nro   — cross-compiles bms-nx.nro inside the devkitPro image (Docker Hub)
+#
+# The devkitpro/devkita64 image is pulled from Docker Hub, so devkitpro.org is
+# never contacted. bms-nx.nro is downloaded from the run's Artifacts.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'CMakeLists.txt'
+      - 'tools/**'
+      - '.github/workflows/**'
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parser tests (host)
+        run: |
+          g++ -std=c++17 -O1 -Wall -Wextra -Werror \
+            src/bms.cpp tests/parser_tests.cpp -o parser_tests
+          ./parser_tests
+
+      - name: SDL syntax check (no SDL needed)
+        run: |
+          g++ -fsyntax-only -std=c++17 -Wall -Wextra -I tools/stub -I src \
+            src/main.cpp src/font.cpp
+
+  nro:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Diagnose toolchain
+        run: |
+          echo "DEVKITPRO=${DEVKITPRO:-<unset>}"
+          ls "$DEVKITPRO/cmake/Switch.cmake"
+          for t in nacptool elf2nro; do printf '%-10s ' "$t"; command -v "$t" || echo MISSING; done
+          command -v cmake && cmake --version | head -n1
+
+      - name: Build bms-nx.nro
+        run: |
+          set -o pipefail
+          bash tools/build-switch.sh 2>&1 | tee build.log
+
+      - name: Check the artifact
+        run: |
+          set -euo pipefail
+          nro=$(find build-switch -name '*.nro' | head -n1 || true)
+          if [ -z "$nro" ]; then
+            echo "::error::No .nro produced"
+            find build-switch -maxdepth 2 -type f 2>/dev/null | head -n 40
+            exit 1
+          fi
+          echo "nro: $nro ($(stat -c%s "$nro") bytes)"
+          head -c 4 "$nro"; echo
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bms-nx-nro
+          path: build-switch/**/*.nro
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: warn

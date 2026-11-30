@@ -1,0 +1,18 @@
+# Build outputs
+build-host/
+build-switch/
+build-pc/
+build/
+*.nro
+*.elf
+*.nacp
+*.map
+*.o
+*.obj
+*.exe
+*.pdb
+
+# Editor / OS noise
+.DS_Store
+.vscode/
+.idea/
