@@ -37,7 +37,7 @@ namespace {
 
 constexpr int kWidth = 1280;
 constexpr int kHeight = 720;
-constexpr int kRowHeight = 52;
+constexpr int kRowHeight = 64;
 constexpr int kLaneCount = bms::kLaneCount;  // 7 keys + scratch
 // Playfield proportions, from the layout sketch: the whole field is 384 px
 // wide with a 72 px scratch column on the left and 7 key columns of ~44 px.
@@ -155,11 +155,9 @@ void drawHeader(App& app, const std::string& title) {
 
 void drawFooter(App& app, const std::string& hint) {
     drawRect(app.renderer, 0, kHeight - 48, kWidth, 48, 16, 20, 32);
+    // The hint used to collide with the debug status on the right; the status is
+    // gone now (the font atlas is long proven) and the hint is clipped to fit.
     font::drawText(app.renderer, 24, kHeight - 30, 1, hint, 150, 160, 190);
-    const std::string status =
-        std::string("FONT ") + font::statusText() + "  BTN:" + std::to_string(app.lastButton);
-    font::drawText(app.renderer, kWidth - font::textWidth(status, 1) - 16, kHeight - 30, 1, status,
-                   90, 110, 150);
 }
 
 // ---------------------------------------------------------------- list / info
@@ -198,9 +196,10 @@ void renderList(App& app) {
             drawRect(app.renderer, 8, y - 4, kWidth - 16, kRowHeight - 4, 40, 70, 120, 220);
         char number[16];
         std::snprintf(number, sizeof number, "%03d", index + 1);
-        font::drawText(app.renderer, 16, y + 4, 1, number, 120, 140, 180);
+        font::drawText(app.renderer, 16, y + 8, 1, number, 120, 140, 180);
         font::drawText(app.renderer, 96, y + 2, 2, e.title, 235, 240, 255);
-        if (!e.artist.empty()) font::drawText(app.renderer, 96, y + 34, 1, e.artist, 150, 170, 200);
+        if (!e.artist.empty())
+            font::drawText(app.renderer, 96, y + 38, 1, e.artist, 150, 170, 200);
     }
 
     char counter[64];
@@ -342,7 +341,7 @@ void renderKeys(App& app) {
                    std::string("PAD ORDER: ") + (app.keys.padLabels ? "LABELS (A ON RIGHT)"
                                                                    : "POSITIONAL (BOTTOM FIRST)"),
                    200, 210, 240);
-    drawFooter(app, "A: KEY  Y: PAD  RB: STICK  LB: LAYOUT  B: PAD ORDER  X: CLEAR  START: SAVE");
+    drawFooter(app, "A: KEY  Y: PAD  RB: STICK  LB: LAYOUT  B: ORDER  X: CLEAR  START: SAVE");
 }
 
 // ---------------------------------------------------------------------- play
@@ -854,13 +853,14 @@ void renderPlay(App& app) {
         100.0 * static_cast<double>(p.exScore) / (2.0 * static_cast<double>(total));
 
     char line[128];
-    font::drawText(app.renderer, fieldL + 8, hudY + 8, 1, "SCORE", 120, 170, 210);
+    const int textX = fieldL + 28;  // the panel's info box starts inset
+    font::drawText(app.renderer, textX, hudY + 10, 1, "SCORE", 120, 170, 210);
     std::snprintf(line, sizeof line, "%d", p.exScore * 1000 / total);
-    font::drawText(app.renderer, fieldL + 8, hudY + 28, 1, line, 235, 240, 255);
+    font::drawText(app.renderer, textX, hudY + 32, 1, line, 235, 240, 255);
 
-    font::drawText(app.renderer, fieldL + 8, hudY + 56, 1, "ACCURACY", 120, 170, 210);
+    font::drawText(app.renderer, textX, hudY + 60, 1, "ACCURACY", 120, 170, 210);
     std::snprintf(line, sizeof line, "%.2f%%", accuracy);
-    font::drawText(app.renderer, fieldL + 8, hudY + 76, 1, line, 235, 240, 255);
+    font::drawText(app.renderer, textX, hudY + 82, 1, line, 235, 240, 255);
 
     drawFooter(app, p.autoplay ? "B/PLUS: STOP   MINUS: PLAY MODE" : "B/PLUS: STOP   MINUS: AUTOPLAY");
 }
