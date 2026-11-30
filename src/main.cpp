@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <cstring>
 #include <cstdio>
 #include <fstream>
@@ -56,6 +57,22 @@ const char* kChartsRoot = "BMS";
 #endif
 
 enum class Screen { List, Info, Play, Keys };
+
+// Which physical button drives each menu action. Kept in one place so the on
+// screen hints can print the real name instead of a hardcoded letter.
+constexpr Uint8 kBtnConfirm = SDL_CONTROLLER_BUTTON_B;   // open / play
+constexpr Uint8 kBtnBack = SDL_CONTROLLER_BUTTON_A;      // back
+constexpr Uint8 kBtnAssist = SDL_CONTROLLER_BUTTON_X;    // assist line / autoplay
+constexpr Uint8 kBtnKeyConfig = SDL_CONTROLLER_BUTTON_Y; // key config
+
+// Uppercased SDL name for a button, for the footer hints.
+std::string padName(Uint8 button) {
+    const char* name = SDL_GameControllerGetStringForButton(
+        static_cast<SDL_GameControllerButton>(button));
+    std::string out = (name && *name) ? std::string(name) : std::string("?");
+    for (char& c : out) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return out;
+}
 
 struct PlaySession {
     bms::Chart chart;
@@ -179,7 +196,8 @@ void renderList(App& app) {
     font::drawText(app.renderer, 40, kHeight - 76, 1,
                    std::string("ASSIST LINE (EZ2): ") + (app.assistLine ? "ON" : "OFF"), 120,
                    150, 190);
-    drawFooter(app, "UP/DOWN: MOVE  A: OPEN  Y: ASSIST  X: KEY CONFIG  PLUS: QUIT");
+    drawFooter(app, "UP/DOWN: MOVE  " + padName(kBtnConfirm) + ": OPEN  " + padName(kBtnAssist) +
+                       ": ASSIST  " + padName(kBtnKeyConfig) + ": KEY CONFIG  PLUS: QUIT");
 }
 
 void renderInfo(App& app) {
@@ -217,13 +235,14 @@ void renderInfo(App& app) {
         line("KEYSOUNDS", buf);
         y += 16;
         const char* posName = (app.fieldPos == 0) ? "LEFT" : (app.fieldPos == 2) ? "RIGHT" : "CENTER";
-        std::snprintf(buf, sizeof buf, "Y: AUTOPLAY %s    LEFT/RIGHT: FIELD %s",
-                      app.preAutoplay ? "ON" : "OFF", posName);
+        std::snprintf(buf, sizeof buf, "%s: AUTOPLAY %s    LEFT/RIGHT: FIELD %s",
+                      padName(kBtnAssist).c_str(), app.preAutoplay ? "ON" : "OFF", posName);
         font::drawText(app.renderer, 40, y, 1, buf, 150, 180, 210);
-        font::drawText(app.renderer, 40, y + 26, 1, "A: PLAY", 150, 180, 210);
+        font::drawText(app.renderer, 40, y + 26, 1, padName(kBtnConfirm) + ": PLAY", 150, 180, 210);
     }
 
-    drawFooter(app, "A: PLAY   Y: AUTOPLAY   LEFT/RIGHT: FIELD POS   B: BACK");
+    drawFooter(app, padName(kBtnConfirm) + ": PLAY   " + padName(kBtnAssist) +
+                       ": AUTOPLAY   LEFT/RIGHT: FIELD POS   " + padName(kBtnBack) + ": BACK");
 }
 
 // ------------------------------------------------------------------- key config
@@ -951,11 +970,11 @@ void handlePadButton(App& app, Uint8 button) {
         return;
     }
     if (app.screen == Screen::Info) {
-        if (button == SDL_CONTROLLER_BUTTON_A) startPlay(app);
-        else if (button == SDL_CONTROLLER_BUTTON_Y) app.preAutoplay = !app.preAutoplay;
+        if (button == kBtnConfirm) startPlay(app);
+        else if (button == kBtnAssist) app.preAutoplay = !app.preAutoplay;
         else if (button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) app.fieldPos = (app.fieldPos + 2) % 3;
         else if (button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) app.fieldPos = (app.fieldPos + 1) % 3;
-        else if (button == SDL_CONTROLLER_BUTTON_B) app.screen = Screen::List;
+        else if (button == kBtnBack) app.screen = Screen::List;
         return;
     }
     if (button == SDL_CONTROLLER_BUTTON_DPAD_UP) {
@@ -965,13 +984,11 @@ void handlePadButton(App& app, Uint8 button) {
     } else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
         if (!app.entries.empty())
             app.cursor = (app.cursor + 1) % static_cast<int>(app.entries.size());
-    } else if (button == SDL_CONTROLLER_BUTTON_Y) {
+    } else if (button == kBtnAssist) {
         app.assistLine = !app.assistLine;
-    } else if (button == SDL_CONTROLLER_BUTTON_X) {
+    } else if (button == kBtnKeyConfig) {
         app.screen = Screen::Keys;
-    } else if (button == SDL_CONTROLLER_BUTTON_A || button == SDL_CONTROLLER_BUTTON_B) {
-        // A opens the chart; B is accepted too because the label hint may not
-        // apply on every SDL build.
+    } else if (button == kBtnConfirm || button == SDL_CONTROLLER_BUTTON_A) {
         openChart(app);
     }
 }
