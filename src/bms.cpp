@@ -64,7 +64,10 @@ bool isChartExtension(const std::string& name) {
 // Lane for a note channel; -1 when the channel is not a playable lane.
 int laneForChannel(const std::string& ch) {
     if (ch.size() != 2) return -1;
-    if (ch[0] == '1' || ch[0] == '5') {
+    // '2' is the player-2 side of a double play chart. A 7+7 chart splits the
+    // arrangement across both sides, so ignoring 2P loses half the keysounds and
+    // the song comes out thin. Both sides share one playfield for now.
+    if (ch[0] == '1' || ch[0] == '2' || ch[0] == '5') {
         // Layout order is scratch first, then keys 1-7, like LR2/beatoraja:
         //   16 -> lane 0 (scratch), 11..15 -> 1..5, 18 -> 6, 19 -> 7
         switch (ch[1]) {

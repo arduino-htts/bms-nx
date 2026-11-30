@@ -10,13 +10,14 @@
 namespace audio {
 namespace {
 
-constexpr int kMaxVoices = 64;
+constexpr int kMaxVoices = 128;
 
 struct Voice {
     const wav::Sample* sample = nullptr;
     size_t pos = 0;  // in frames
     float gain = 1.0f;
     bool active = false;
+    bool background = false;  // long BGM sample: must not be stolen by a drum hit
 };
 
 SDL_AudioDeviceID g_device = 0;
@@ -28,24 +29,37 @@ std::atomic<int> g_active{0};
 std::atomic<int> g_dropped{0};
 int16_t g_mixBuffer[8192 * 2];
 
-void startLocked(const wav::Sample* sample, float gain) {
+void startLocked(const wav::Sample* sample, float gain, bool background) {
     if (!sample || sample->frames <= 0) return;
     for (int i = 0; i < kMaxVoices; i++) {
         if (!g_voices[i].active) {
-            g_voices[i] = Voice{sample, 0, gain, true};
+            g_voices[i] = Voice{sample, 0, gain, true, background};
             return;
         }
     }
-    // Steal the most advanced voice: it is the closest to finishing.
-    int steal = 0;
-    size_t best = 0;
+    // Steal by *completion ratio*, not by absolute position. A long BGM sample
+    // sits at a large position for minutes, so picking "largest pos" threw the
+    // music away whenever a drum hit needed a voice: the track broke into
+    // fragments and only the sparse keysounds survived. Prefer, in order:
+    //   a nearly finished new note > a nearly finished BGM > anything.
+    int bestNote = -1, bestAny = -1;
+    float bestNoteRatio = -1.0f, bestAnyRatio = -1.0f;
     for (int i = 0; i < kMaxVoices; i++) {
-        if (g_voices[i].pos > best) {
-            best = g_voices[i].pos;
-            steal = i;
+        const Voice& v = g_voices[i];
+        if (!v.active || !v.sample || v.sample->frames <= 0) continue;
+        const float ratio = static_cast<float>(v.pos) / static_cast<float>(v.sample->frames);
+        if (!v.background && ratio > bestNoteRatio) {
+            bestNoteRatio = ratio;
+            bestNote = i;
+        }
+        if (ratio > bestAnyRatio) {
+            bestAnyRatio = ratio;
+            bestAny = i;
         }
     }
-    g_voices[steal] = Voice{sample, 0, gain, true};
+    const int steal = (bestNote >= 0) ? bestNote : bestAny;
+    if (steal < 0) return;
+    g_voices[steal] = Voice{sample, 0, gain, true, background};
     g_dropped.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -121,10 +135,10 @@ double positionMs() {
     return static_cast<double>(frames) * 1000.0 / static_cast<double>(wav::kSampleRate);
 }
 
-void trigger(const wav::Sample* sample, float gain) {
+void trigger(const wav::Sample* sample, float gain, bool background) {
     if (g_device == 0) return;
     std::lock_guard<std::mutex> lock(g_mutex);
-    startLocked(sample, gain);
+    startLocked(sample, gain, background);
 }
 
 void setMasterVolume(float v) {

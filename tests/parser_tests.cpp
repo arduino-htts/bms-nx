@@ -375,6 +375,25 @@ void testKeysoundFallsBackToOtherExtension() {
     check(bms::resolveKeysound(c, "nothing.wav").empty(), "missing keysound resolves to empty");
 }
 
+
+// Double play charts put half the arrangement on 2P channels (21-29). Dropping
+// them makes a 7+7 chart sound like a skeleton of itself.
+void testPlayerTwoChannelsPlay() {
+    const char* text =
+        "#BPM 120\n"
+        "#PLAYER 3\n"
+        "#00111:01\n"   // 1P key 1
+        "#00121:01\n"   // 2P key 1
+        "#00126:01\n"   // 2P scratch
+        "#00101:01\n";  // shared BGM
+    bms::Chart c = parseOk(text, "2P chart parses");
+    check(c.scoredNoteCount == 3, "2P notes are scored too", std::to_string(c.scoredNoteCount));
+    bool saw2pScratch = false;
+    for (const auto& n : c.notes)
+        if (n.lane == 0) saw2pScratch = true;
+    check(saw2pScratch, "2P scratch maps to lane 0");
+}
+
 }  // namespace
 
 int main() {
@@ -392,6 +411,7 @@ int main() {
     testBgaChannelsAreIgnored();
     testNestedRandomBlocks();
     testKeysoundFallsBackToOtherExtension();
+    testPlayerTwoChannelsPlay();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

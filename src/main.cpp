@@ -201,11 +201,13 @@ bool startPlay(App& app) {
         const std::string path = bms::resolveKeysound(app.chart, declared);
         if (path.empty()) {
             missing++;
+            std::printf("play: keysound %zu (%s) not found\n", id, declared.c_str());
             continue;
         }
         std::string err;
         if (!wav::load(path, s.sounds[id], err)) {
             missing++;
+            std::printf("play: keysound %zu (%s) failed: %s\n", id, path.c_str(), err.c_str());
             continue;
         }
         loaded++;
@@ -253,7 +255,8 @@ void updatePlay(App& app) {
         const bms::Note& n = p.chart.notes[p.cursor];
         if (n.wav > 0 && static_cast<size_t>(n.wav) < p.sounds.size()) {
             const wav::Sample& sample = p.sounds[static_cast<size_t>(n.wav)];
-            if (sample.frames > 0) audio::trigger(&sample, 1.0f);
+            if (sample.frames > 0)
+                audio::trigger(&sample, 1.0f, n.lane == bms::kLaneNone);
         }
         p.cursor++;
     }

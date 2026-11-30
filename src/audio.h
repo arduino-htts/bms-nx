@@ -20,7 +20,9 @@ double positionMs();
 // Starts one-shot playback of `sample`. The sample must stay alive (and at a
 // stable address) for as long as it may play; SoundBank in the play screen owns
 // them.
-void trigger(const wav::Sample* sample, float gain = 1.0f);
+// `background` marks long BGM samples, which are protected from being
+// stolen by short note keysounds.
+void trigger(const wav::Sample* sample, float gain = 1.0f, bool background = false);
 
 void setMasterVolume(float v);
 void stopAll();
