@@ -12,9 +12,14 @@ struct SDL_Renderer;
 
 namespace font {
 
-// Loads the atlas and uploads it as a texture. Returns false when the atlas is
-// missing, in which case drawText falls back to a small built-in ASCII font.
+// Loads the atlas and uploads it as a texture. Tries, in order:
+//   romfs:/font16.bin, sdmc:/switch/bms-nx/font16.bin, ./romfs/font16.bin
+// On Switch the caller must have called romfsInit() first.
 bool init(SDL_Renderer* renderer);
+
+// Short human-readable state ("A8 4096x2672", "MISSING", ...) for on-screen
+// diagnostics.
+const char* statusText();
 
 enum class Align { Left, Center, Right };
 

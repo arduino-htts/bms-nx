@@ -11,6 +11,10 @@
 #include <string>
 #include <vector>
 
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
+
 #include "bms.h"
 #include "font.h"
 
@@ -58,6 +62,11 @@ void drawHeader(App& app, const std::string& title) {
 void drawFooter(App& app, const std::string& hint) {
     drawRect(app.renderer, 0, kHeight - 48, kWidth, 48, 16, 20, 32);
     font::drawText(app.renderer, 24, kHeight - 30, 1, hint, 150, 160, 190);
+    // Font state on screen: if the atlas failed to load everything renders as
+    // hollow boxes, and this says why without needing a log.
+    const std::string status = std::string("FONT ") + font::statusText();
+    font::drawText(app.renderer, kWidth - font::textWidth(status, 1) - 16, kHeight - 30, 1, status,
+                   90, 110, 150);
 }
 
 void openChart(App& app) {
@@ -212,6 +221,11 @@ void handlePadButton(App& app, Uint8 button) {
 }
 
 bool init(App& app, const std::string& root) {
+#ifdef __SWITCH__
+    // romfs:/ only exists after this call; without it the glyph atlas cannot be
+    // opened and every character falls back to a placeholder box.
+    romfsInit();
+#endif
     // Nintendo controllers print A on the right and B at the bottom, the
     // opposite of Xbox. Without this hint SDL maps by position, so pressing the
     // button labelled A arrives as SDL_CONTROLLER_BUTTON_B. Use the labels.
@@ -289,5 +303,8 @@ int main(int argc, char** argv) {
     if (app.renderer) SDL_DestroyRenderer(app.renderer);
     if (app.window) SDL_DestroyWindow(app.window);
     SDL_Quit();
+#ifdef __SWITCH__
+    romfsExit();
+#endif
     return 0;
 }

@@ -1,4 +1,4 @@
-﻿#include "font.h"
+#include "font.h"
 
 #include <SDL2/SDL.h>
 
@@ -14,9 +14,12 @@ namespace {
 
 SDL_Texture* g_atlas = nullptr;
 bool g_ready = false;
+char g_status[64] = "MISSING";
 
 constexpr int kCell = kFontCell;
 constexpr int kCols = kFontColumns;
+constexpr int kWidth = kFontColumns * kFontCell;
+constexpr int kHeight = kFontRows * kFontCell;
 
 // Decodes one UTF-8 code point, advancing `i`. Invalid bytes yield U+FFFD.
 uint32_t nextCodepoint(const std::string& s, size_t& i) {
@@ -56,7 +59,6 @@ uint32_t nextCodepoint(const std::string& s, size_t& i) {
     return cp;
 }
 
-// Binary search in the generated index: (codepoint << 16) | slot.
 int findSlot(uint32_t cp) {
     const uint32_t key = cp << 16;
     int lo = 0;
@@ -72,14 +74,6 @@ int findSlot(uint32_t cp) {
     return -1;
 }
 
-void glyphRect(int slot, SDL_Rect& src) {
-    src.x = (slot % kCols) * kCell;
-    src.y = (slot / kCols) * kCell;
-    src.w = kCell;
-    src.h = kCell;
-}
-
-// Last-resort box so missing glyphs are visible as a placeholder, not a gap.
 void drawPlaceholder(SDL_Renderer* r, int x, int y, int scale, unsigned char rr, unsigned char gg,
                      unsigned char bb, unsigned char aa) {
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
@@ -91,58 +85,93 @@ void drawPlaceholder(SDL_Renderer* r, int x, int y, int scale, unsigned char rr,
     SDL_RenderDrawRect(r, &hollow);
 }
 
+bool readAtlas(std::vector<unsigned char>& bits, const char*& source) {
+    static const char* kPaths[] = {"romfs:/font16.bin", "sdmc:/switch/bms-nx/font16.bin",
+                                   "romfs/font16.bin", "./romfs/font16.bin"};
+    for (const char* path : kPaths) {
+        FILE* f = std::fopen(path, "rb");
+        if (!f) continue;
+        bits.assign(static_cast<size_t>(kFontAtlasBytes), 0);
+        const size_t read = std::fread(bits.data(), 1, bits.size(), f);
+        std::fclose(f);
+        if (read == bits.size()) {
+            source = path;
+            return true;
+        }
+        std::printf("font: short read on %s (%zu of %d)\n", path, read, kFontAtlasBytes);
+    }
+    return false;
+}
+
+// Uploads the 1bpp atlas into `tex` in bands, so the temporary buffer stays
+// around 0.5-1 MB instead of the whole texture.
+void uploadBands(SDL_Texture* tex, const std::vector<unsigned char>& bits, bool alphaOnly) {
+    constexpr int kBand = 128;
+    const size_t stride = static_cast<size_t>((kWidth + 7) / 8);
+    for (int y0 = 0; y0 < kHeight; y0 += kBand) {
+        const int rows = std::min(kBand, kHeight - y0);
+        SDL_Rect area{0, y0, kWidth, rows};
+        if (alphaOnly) {
+            std::vector<unsigned char> band(static_cast<size_t>(kWidth) * rows);
+            for (int y = 0; y < rows; y++) {
+                const unsigned char* row = bits.data() + static_cast<size_t>(y0 + y) * stride;
+                unsigned char* dst = band.data() + static_cast<size_t>(y) * kWidth;
+                for (int x = 0; x < kWidth; x++) {
+                    const unsigned char byte = row[static_cast<size_t>(x) / 8];
+                    dst[x] = (((byte >> (7 - (x % 8))) & 1u) != 0) ? 0xFF : 0x00;
+                }
+            }
+            SDL_UpdateTexture(tex, &area, band.data(), kWidth);
+        } else {
+            std::vector<uint32_t> band(static_cast<size_t>(kWidth) * rows);
+            for (int y = 0; y < rows; y++) {
+                const unsigned char* row = bits.data() + static_cast<size_t>(y0 + y) * stride;
+                uint32_t* dst = band.data() + static_cast<size_t>(y) * kWidth;
+                for (int x = 0; x < kWidth; x++) {
+                    const unsigned char byte = row[static_cast<size_t>(x) / 8];
+                    dst[x] = (((byte >> (7 - (x % 8))) & 1u) != 0) ? 0xFFFFFFFFu : 0x00000000u;
+                }
+            }
+            SDL_UpdateTexture(tex, &area, band.data(), kWidth * static_cast<int>(sizeof(uint32_t)));
+        }
+    }
+}
+
 }  // namespace
 
+const char* statusText() { return g_status; }
+
 bool init(SDL_Renderer* renderer) {
-    static const char* kPaths[] = {"romfs:/font16.bin", "romfs/font16.bin", "./romfs/font16.bin"};
-    FILE* f = nullptr;
-    for (const char* path : kPaths) {
-        f = std::fopen(path, "rb");
-        if (f) break;
-    }
-    if (!f) {
-        std::printf("font: atlas not found, falling back to placeholders\n");
-        return false;
-    }
-    std::vector<unsigned char> bits(static_cast<size_t>(kFontAtlasBytes));
-    const size_t read = std::fread(bits.data(), 1, bits.size(), f);
-    std::fclose(f);
-    if (read != bits.size()) {
-        std::printf("font: short read (%zu of %d)\n", read, kFontAtlasBytes);
+    std::vector<unsigned char> bits;
+    const char* source = nullptr;
+    if (!readAtlas(bits, source)) {
+        std::snprintf(g_status, sizeof g_status, "ATLAS MISSING");
+        std::printf("font: atlas not found\n");
         return false;
     }
 
-    const int width = kCols * kCell;
-    const int height = kFontRows * kCell;
-    g_atlas = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, width,
-                                height);
-    if (!g_atlas) {
+    // A8 first: a quarter of ARGB's memory and enough for white text.
+    SDL_Texture* tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_A8, SDL_TEXTUREACCESS_STATIC,
+                                         kWidth, kHeight);
+    bool alphaOnly = true;
+    if (!tex) {
+        tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, kWidth,
+                                kHeight);
+        alphaOnly = false;
+    }
+    if (!tex) {
+        std::snprintf(g_status, sizeof g_status, "TEXTURE FAILED");
         std::printf("font: SDL_CreateTexture failed: %s\n", SDL_GetError());
         return false;
     }
-    SDL_SetTextureBlendMode(g_atlas, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    uploadBands(tex, bits, alphaOnly);
 
-    // Upload in bands so the temporary buffer stays ~1 MB instead of the whole
-    // 43 MB texture. The atlas itself lives in VRAM.
-    constexpr int kBand = 128;
-    const size_t stride = static_cast<size_t>((width + 7) / 8);
-    std::vector<uint32_t> band(static_cast<size_t>(width) * kBand);
-    for (int y0 = 0; y0 < height; y0 += kBand) {
-        const int rows = std::min(kBand, height - y0);
-        for (int y = 0; y < rows; y++) {
-            const unsigned char* row = bits.data() + static_cast<size_t>(y0 + y) * stride;
-            uint32_t* dst = band.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
-            for (int x = 0; x < width; x++) {
-                const unsigned char byte = row[static_cast<size_t>(x) / 8];
-                const bool on = ((byte >> (7 - (x % 8))) & 1u) != 0;
-                dst[x] = on ? 0xFFFFFFFFu : 0x00000000u;
-            }
-        }
-        SDL_Rect area{0, y0, width, rows};
-        SDL_UpdateTexture(g_atlas, &area, band.data(), width * static_cast<int>(sizeof(uint32_t)));
-    }
+    g_atlas = tex;
     g_ready = true;
-    std::printf("font: atlas %dx%d, %d glyphs\n", width, height, kFontGlyphCount);
+    std::snprintf(g_status, sizeof g_status, "%s %dx%d", alphaOnly ? "A8" : "ARGB", kWidth, kHeight);
+    std::printf("font: %s atlas %dx%d, %d glyphs from %s\n", alphaOnly ? "A8" : "ARGB", kWidth,
+                kHeight, kFontGlyphCount, source);
     return true;
 }
 
@@ -170,8 +199,7 @@ void drawText(SDL_Renderer* r, int x, int y, int scale, const std::string& text,
         if (g_ready) {
             const int slot = findSlot(cp);
             if (slot >= 0) {
-                SDL_Rect src{};
-                glyphRect(slot, src);
+                SDL_Rect src{(slot % kCols) * kCell, (slot / kCols) * kCell, kCell, kCell};
                 SDL_Rect dst{cx, y, advance, advance};
                 SDL_SetTextureColorMod(g_atlas, rr, gg, bb);
                 SDL_SetTextureAlphaMod(g_atlas, aa);
@@ -198,5 +226,3 @@ int textWidth(const std::string& text, int scale) {
 int lineHeight() { return kCell; }
 
 }  // namespace font
-
-
