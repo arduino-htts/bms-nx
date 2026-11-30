@@ -31,6 +31,19 @@ int16_t g_mixBuffer[8192 * 2];
 
 void startLocked(const wav::Sample* sample, float gain, bool background) {
     if (!sample || sample->frames <= 0) return;
+
+    // Retriggering the same key sound cuts its previous instance, which is what
+    // players expect from a long key sound: mashing one key must not stack it.
+    for (int i = 0; i < kMaxVoices; i++) {
+        Voice& v = g_voices[i];
+        if (v.active && v.sample == sample) {
+            v.pos = 0;
+            v.gain = gain;
+            v.background = background;
+            return;
+        }
+    }
+
     for (int i = 0; i < kMaxVoices; i++) {
         if (!g_voices[i].active) {
             g_voices[i] = Voice{sample, 0, gain, true, background};
