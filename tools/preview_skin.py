@@ -173,25 +173,27 @@ def main():
             canvas.alpha_composite(scaled, (nx, y))
 
     center_x = left + field_w // 2
+    # --judge picks the judgement: 0 PGREAT, 1 GREAT, 2 GOOD, 3 BAD, 4 POOR.
     judge_names = ["pgreat", "great", "good", "bad", "poor"]
-    single = None
-    for i, name in enumerate(judge_names):
-        single = open_png(args.skin / f"judge_{name}.png") or open_png(args.skin / f"judge_{i}.png")
-        if single:
-            break
+    idx = min(max(args.judge, 0), 4)
+    single = open_png(args.skin / f"judge_{judge_names[idx]}.png") or open_png(
+        args.skin / f"judge_{idx}.png")
     if single is None:
-        single = open_png(args.skin / "judge.png")
-        if single:
+        # Fall back to the first individual image that exists, then to the sheet.
+        for i, name in enumerate(judge_names):
+            single = open_png(args.skin / f"judge_{name}.png") or open_png(
+                args.skin / f"judge_{i}.png")
+            if single:
+                break
+    if single is None:
+        sheet = open_png(args.skin / "judge.png")
+        if sheet:
             frames = get_int(cfg, "textures", "judge_frames", 5)
-            fw = single.width // max(frames, 1)
-            idx = min(args.judge, frames - 1)
-            single = single.crop((idx * fw, 0, (idx + 1) * fw, single.height))
+            fw = sheet.width // max(frames, 1)
+            single = sheet.crop((idx * fw, 0, (idx + 1) * fw, sheet.height))
     judge = single
     if judge and args.judge >= 0:
-        frames = get_int(cfg, "textures", "judge_frames", 5)
-        fw = judge.width // frames
-        frame = judge.crop((args.judge * fw, 0, (args.judge + 1) * fw, judge.height))
-        frame = frame.resize((judge_w, 64), Image.LANCZOS)
+        frame = judge.resize((judge_w, judge_h), Image.LANCZOS)
         jy = (judge_y - 96) if judge_style == "ez2" else judge_text_y
         canvas.alpha_composite(frame, (center_x - judge_w // 2, jy))
 
