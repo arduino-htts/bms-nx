@@ -105,6 +105,8 @@ struct PlaySession {
     int maxCombo = 0;
     int exScore = 0;
     float gauge = 100.0f;  // 0..100, drawn in the left column of the panel
+    // Lanes the chart itself uses: 6 = 5 key + scratch, 8 = 7 key, 16 = DP.
+    int laneCount = 8;
     int counts[5] = {0, 0, 0, 0, 0};
     std::string lastJudge;
     double lastJudgeMs = -1.0e9;
@@ -135,6 +137,7 @@ struct App {
         size_t cursor = 0;
         size_t failed = 0;
         double startedMs = 0.0;
+        int laneCount = 8;
         std::string error;
     } loader;
     bool preAutoplay = false;  // chosen before a run starts
@@ -390,6 +393,16 @@ void stopPlay(App& app) {
 
 std::string fitText(const std::string& text, int scale, int maxWidth);
 
+// A chart's key mode comes from the lanes its notes use, not from the keymap.
+int lanesForChart(const bms::Chart& chart) {
+    int maxLane = 0;
+    for (const bms::Note& n : chart.notes)
+        if (n.lane > maxLane) maxLane = n.lane;
+    if (maxLane <= 5) return 6;    // scratch + 5 keys
+    if (maxLane <= 7) return 8;    // scratch + 7 keys
+    return 16;                     // double play
+}
+
 // Prepares the loading screen: the jacket (or the bundled clip) goes up first,
 // then stepLoad() decodes a few keysounds per frame.
 void beginLoad(App& app) {
@@ -403,10 +416,21 @@ void beginLoad(App& app) {
     l.failed = 0;
     l.error.clear();
     l.startedMs = static_cast<double>(SDL_GetTicks());
+    l.laneCount = lanesForChart(l.chart);
+    // Bindings follow the chart's mode, so a 5 key chart uses the 5 key set.
+    keymap::setLayout(app.keys, l.laneCount == 6 ? 5 : (l.laneCount == 16 ? 14 : 7));
 
     bga::load(app.bgaPlayer, l.chart);
     bga::ensureBackground(app.bgaPlayer, 0.0);
     app.screen = Screen::Loading;
+}
+
+// Plus during loading aborts it and goes back to the chart list.
+void cancelLoad(App& app) {
+    bga::shutdown(app.bgaPlayer);
+    audio::stopAll();
+    app.loader = App::Loader{};
+    app.screen = Screen::List;
 }
 
 // Decodes keysounds until the frame budget is gone, then reports progress.
@@ -447,6 +471,7 @@ void stepLoad(App& app) {
         if (lane >= 0 && lane < bms::kLaneCount) s.laneNotes[static_cast<size_t>(lane)].push_back(i);
     }
     s.autoplay = app.preAutoplay;
+    s.laneCount = l.laneCount;
 
     std::printf("play: %d keysounds loaded, %d failed\n",
                 static_cast<int>(l.queue.size() - l.failed), static_cast<int>(l.failed));
@@ -604,6 +629,7 @@ int laneWidthOf(int slot) { return (slot <= 0) ? kScratchWidth : kKeyWidth; }
 // How many lanes the play screen shows, which follows the key layout: a 5 key
 // chart has one scratch and five keys, not seven.
 int laneCountOf(const App& app) {
+    if (app.screen == Screen::Play || app.screen == Screen::Loading) return app.play.laneCount;
     switch (keymap::layoutOf(app.keys)) {
         case 5: return 6;
         case 10: return 10;
@@ -1265,12 +1291,22 @@ int main(int argc, char** argv) {
                     app.running = false;
                     break;
                 case SDL_KEYDOWN:
+                    // Only escaping the loading screen is allowed while it runs.
+                    if (app.screen == Screen::Loading) {
+                        if (event.key.keysym.sym == SDLK_ESCAPE) cancelLoad(app);
+                        break;
+                    }
                     handleKey(app, event.key.keysym.sym, event.key.keysym.scancode);
                     break;
                 case SDL_CONTROLLERBUTTONDOWN:
+                    if (app.screen == Screen::Loading) {
+                        if (event.cbutton.button == SDL_CONTROLLER_BUTTON_START) cancelLoad(app);
+                        break;
+                    }
                     handlePadButton(app, event.cbutton.button);
                     break;
                 case SDL_CONTROLLERAXISMOTION: {
+                    if (app.screen == Screen::Loading) break;
                     const int axis = event.caxis.axis;
                     const int value = event.caxis.value;
                     if (app.screen == Screen::Keys) {
