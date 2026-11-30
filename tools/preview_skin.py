@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Composes a 1280x720 preview of a skin, so art can be checked on a PC.
+
+Mirrors the in-game field math: scratch column + seven key columns starting at
+the playfield margin, judge line at judge_y, notes falling with px-per-ms 0.42.
+
+    python tools/preview_skin.py skins/default preview.png
+    python tools/preview_skin.py skins/default preview.png --notes 12 --judge 1
+"""
+import argparse
+import configparser
+import pathlib
+import sys
+
+from PIL import Image, ImageDraw
+
+SCREEN = (1280, 720)
+PPM = 0.42  # pixels per millisecond, must match main.cpp
+
+
+def load_ini(skin_dir):
+    cfg = configparser.ConfigParser()
+    # Keep case, allow ';' comments.
+    cfg = configparser.ConfigParser(inline_comment_prefixes=(";", "#"))
+    cfg.optionxform = str
+    cfg.read(skin_dir / "skin.ini", encoding="utf-8")
+    return cfg
+
+
+def get(cfg, section, key, fallback):
+    try:
+        return cfg.get(section, key)
+    except Exception:
+        return fallback
+
+
+def get_int(cfg, section, key, fallback):
+    try:
+        return cfg.getint(section, key)
+    except Exception:
+        return fallback
+
+
+def open_png(path):
+    try:
+        return Image.open(path).convert("RGBA")
+    except Exception:
+        return None
+
+
+def per_lane(skin_dir, base, lane):
+    if lane == 0:
+        img = open_png(skin_dir / f"{base}_scratch.png")
+        if img:
+            return img
+    img = open_png(skin_dir / f"{base}_{lane}.png")
+    if img:
+        return img
+    return open_png(skin_dir / f"{base}.png")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("skin", type=pathlib.Path)
+    ap.add_argument("out", type=pathlib.Path)
+    ap.add_argument("--notes", type=int, default=8, help="notes drawn per key lane")
+    ap.add_argument("--judge", type=int, default=0, help="judge frame to draw (0-4 block)")
+    args = ap.parse_args()
+
+    cfg = load_ini(args.skin)
+    lane_w = get_int(cfg, "layout", "lane_width", 44)
+    scratch_w = get_int(cfg, "layout", "scratch_width", 72)
+    lane_y = get_int(cfg, "layout", "lane_y", 0)
+    lane_h = get_int(cfg, "layout", "lane_h", 550)
+    judge_y = get_int(cfg, "layout", "judge_y", 550)
+    judge_text_y = get_int(cfg, "layout", "judge_text_y", 300)
+    combo_x = get_int(cfg, "layout", "combo_x", 24)
+    combo_y = get_int(cfg, "layout", "combo_y", 600)
+    playfield = get(cfg, "layout", "playfield", "center")
+
+    field_w = scratch_w + 7 * lane_w
+    margin = 20
+    left = {"left": margin, "center": (SCREEN[0] - field_w) // 2,
+            "right": SCREEN[0] - field_w - margin}.get(playfield, (SCREEN[0] - field_w) // 2)
+
+    def lane_x(slot):
+        return left if slot == 0 else left + scratch_w + (slot - 1) * lane_w
+
+    def lane_width(slot):
+        return scratch_w if slot == 0 else lane_w
+
+    canvas = Image.new("RGBA", SCREEN, (8, 10, 18, 255))
+
+    # HUD strip under the judge line
+    d = ImageDraw.Draw(canvas)
+    d.rectangle([0, judge_y + 8, SCREEN[0], SCREEN[1]], fill=(10, 12, 20, 255))
+
+    panel = open_png(args.skin / "panel.png")
+    if panel:
+        panel = panel.resize((field_w, judge_y - lane_y), Image.LANCZOS)
+        canvas.alpha_composite(panel, (left, lane_y))
+
+    for slot in range(8):
+        x = lane_x(slot)
+        w = lane_width(slot)
+        lane = per_lane(args.skin, "lane", slot)
+        if lane:
+            lane = lane.resize((w, lane_h), Image.LANCZOS)
+            canvas.alpha_composite(lane, (x, lane_y))
+
+    # Judge line
+    d.rectangle([left, judge_y - 2, left + field_w, judge_y + 2], fill=(255, 90, 120, 255))
+
+    glow = open_png(args.skin / "note_glow.png")
+    for slot in range(8):
+        note = per_lane(args.skin, "note", slot)
+        if not note:
+            continue
+        x = lane_x(slot)
+        w = lane_width(slot) - (14 if slot else 8)
+        h = 20
+        nx = x + (lane_width(slot) - w) // 2
+        for i in range(args.notes):
+            y = judge_y - 40 - i * 62
+            if y < lane_y:
+                break
+            if glow:
+                g = glow.resize((w * 2, h * 3), Image.LANCZOS)
+                canvas.alpha_composite(g, (nx - w // 2, y - h))
+            scaled = note.resize((w, h), Image.LANCZOS)
+            canvas.alpha_composite(scaled, (nx, y))
+
+    judge = open_png(args.skin / "judge.png")
+    if judge and args.judge >= 0:
+        frames = get_int(cfg, "textures", "judge_frames", 5)
+        fw = judge.width // frames
+        frame = judge.crop((args.judge * fw, 0, (args.judge + 1) * fw, judge.height))
+        frame = frame.resize((240, 64), Image.LANCZOS)
+        canvas.alpha_composite(frame, ((SCREEN[0] - 240) // 2, judge_text_y))
+
+    combo = open_png(args.skin / "combo.png")
+    if combo:
+        frames = get_int(cfg, "textures", "combo_frames", 10)
+        fw = combo.width // frames
+        x = combo_x
+        for digit in [1, 2, 3]:
+            cell = combo.crop((digit * fw, 0, (digit + 1) * fw, combo.height)).resize((36, 56),
+                                                                                    Image.LANCZOS)
+            canvas.alpha_composite(cell, (x, combo_y))
+            x += 36
+
+    d.text((24, judge_y + 18), "PREVIEW  " + str(args.skin), fill=(150, 200, 230, 255))
+    canvas.convert("RGB").save(args.out)
+    print("wrote", args.out, canvas.size)
+
+
+if __name__ == "__main__":
+    main()
