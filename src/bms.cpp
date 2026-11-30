@@ -636,33 +636,54 @@ void scanSongs(const std::string& root, std::vector<Song>& out, int maxDepth) {
         }
     }
 
-    // The song title is whatever every chart in the folder shares: the difficulty
-    // suffix ("[SP NORMAL]", "~another~") is what differs, so the common prefix
-    // is the song's own name.
+    // A folder is one song with several difficulties. Modern files give every
+    // difficulty the same #TITLE, so the majority title wins outright; older
+    // ones fold the difficulty into the title ("... [SP NORMAL]"), and there the
+    // shared prefix is the song's name.
     for (Song& song : out) {
-        std::string common;
-        bool first = true;
-        for (const Entry& chart : song.charts) {
-            if (chart.title.empty()) continue;
-            if (first) {
-                common = chart.title;
-                first = false;
-                continue;
+        std::map<std::string, int> counts;
+        for (const Entry& chart : song.charts)
+            if (!chart.title.empty()) counts[chart.title]++;
+
+        std::string majority;
+        int majorityCount = 0;
+        for (const auto& kv : counts) {
+            if (kv.second > majorityCount) {
+                majorityCount = kv.second;
+                majority = kv.first;
             }
-            size_t n = 0;
-            while (n < common.size() && n < chart.title.size() && common[n] == chart.title[n]) n++;
-            common.resize(n);
         }
-        // Trailing separators are part of the differing suffix, not the name.
-        while (!common.empty()) {
-            const char c = common.back();
-            if (c == ' ' || c == '-' || c == '[' || c == '(' || c == '~' || c == '_' || c == '/') {
-                common.pop_back();
-                continue;
+
+        const int total = static_cast<int>(song.charts.size());
+        if (majorityCount * 2 >= total) {
+            song.title = majority;
+        } else {
+            std::string common;
+            bool first = true;
+            for (const Entry& chart : song.charts) {
+                if (chart.title.empty()) continue;
+                if (first) {
+                    common = chart.title;
+                    first = false;
+                    continue;
+                }
+                size_t n = 0;
+                while (n < common.size() && n < chart.title.size() &&
+                       common[n] == chart.title[n])
+                    n++;
+                common.resize(n);
             }
-            break;
+            while (!common.empty()) {
+                const char c = common.back();
+                if (c == ' ' || c == '-' || c == '[' || c == '(' || c == '~' || c == '_' ||
+                    c == '/') {
+                    common.pop_back();
+                    continue;
+                }
+                break;
+            }
+            song.title = common;
         }
-        song.title = common;
 
         for (const Entry& chart : song.charts) {
             if (song.artist.empty() && !chart.artist.empty()) song.artist = chart.artist;
