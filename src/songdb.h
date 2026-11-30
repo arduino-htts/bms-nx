@@ -26,6 +26,19 @@ struct Entry {
     int level = 0;
 };
 
+// Best result for one chart, persisted separately from the library cache.
+struct Score {
+    std::string path;
+    int exScore = 0;
+    int counts[5] = {0, 0, 0, 0, 0};
+    int maxCombo = 0;
+    double accuracy = 0.0;
+};
+
+bool loadScores(const std::string& path, std::vector<Score>& out);
+bool saveScores(const std::string& path, const std::vector<Score>& scores);
+const Score* bestFor(const std::vector<Score>& scores, const std::string& chartPath);
+
 // Reads the cache; returns false when it is missing or unreadable.
 bool load(const std::string& path, std::vector<Entry>& out);
 bool save(const std::string& path, const std::vector<Entry>& entries);

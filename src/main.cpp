@@ -176,6 +176,8 @@ struct App {
     // Startup library scan.
     std::string cachePath;
     std::vector<songdb::Entry> cache;
+    std::vector<songdb::Score> scores;
+    std::string scorePath;
     std::vector<songdb::Entry> stale;      // charts whose file changed
     std::vector<bms::Entry> foundCharts;   // everything the walk found
     size_t scanIndex = 0;
@@ -725,7 +727,26 @@ void renderInfo(App& app) {
                               slot.g, slot.b);
     }
 
-    // 6. frame on top
+    // 6. best result for this chart, in the empty left half (hidden until played)
+    if (const bms::Entry* entry = currentEntry(app)) {
+        if (const songdb::Score* best = songdb::bestFor(app.scores, entry->path)) {
+            const int rank = rankFor(best->accuracy);
+            if (app.skin.loaded && app.skin.rankGlyph[rank]) {
+                int tw = 0, th = 0;
+                SDL_QueryTexture(app.skin.rankGlyph[rank], nullptr, nullptr, &tw, &th);
+                if (tw > 0 && th > 0) {
+                    const int h = 230;
+                    const int w = static_cast<int>(static_cast<double>(tw) * h / th);
+                    skin::draw(app.renderer, app.skin.rankGlyph[rank], skin::Rect{80, 205, w, h});
+                }
+            }
+            char high[64];
+            std::snprintf(high, sizeof high, "HIGHSCORE : %d", best->exScore);
+            font::drawText(app.renderer, 80, 452, 1, high, 235, 240, 255);
+        }
+    }
+
+    // 7. frame on top
     if (app.skin.loaded && app.skin.selectFrame)
         skin::draw(app.renderer, app.skin.selectFrame, skin::Rect{0, 0, kWidth, kHeight});
     else
@@ -1075,6 +1096,32 @@ void finishPlay(App& app) {
     app.result.maxCombo = p.maxCombo;
     app.result.accuracy = 100.0 * static_cast<double>(p.exScore) / (2.0 * static_cast<double>(total));
     app.result.failed = p.gauge <= 0.0f;
+
+    // Persist the best result for this chart.
+    {
+        const std::string& path = p.chart.path;
+        songdb::Score* existing = nullptr;
+        for (songdb::Score& s : app.scores)
+            if (s.path == path) existing = &s;
+
+        const double acc = 100.0 * static_cast<double>(p.exScore) /
+                           (2.0 * (p.chart.scoredNoteCount > 0 ? p.chart.scoredNoteCount : 1));
+        if (!existing) {
+            songdb::Score fresh;
+            fresh.path = path;
+            fresh.exScore = p.exScore;
+            for (int i = 0; i < 5; i++) fresh.counts[i] = p.counts[i];
+            fresh.maxCombo = p.maxCombo;
+            fresh.accuracy = acc;
+            app.scores.push_back(fresh);
+        } else if (p.exScore > existing->exScore) {
+            existing->exScore = p.exScore;
+            for (int i = 0; i < 5; i++) existing->counts[i] = p.counts[i];
+            existing->maxCombo = p.maxCombo;
+            existing->accuracy = acc;
+        }
+        songdb::saveScores(app.scorePath, app.scores);
+    }
 
     std::printf("play: finished  score=%d  pg=%d gr=%d gd=%d bd=%d pr=%d\n", p.exScore,
                 p.counts[0], p.counts[1], p.counts[2], p.counts[3], p.counts[4]);
@@ -1763,6 +1810,9 @@ void handlePadButton(App& app, Uint8 button) {
             app.speedIdx = (app.speedIdx + 4) % 5;
         } else if (button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) {
             app.speedIdx = (app.speedIdx + 1) % 5;
+        } else if (button == g_menu.keyConfig) {
+            // Y toggles the assist line (GUIDE) here.
+            app.assistLine = !app.assistLine;
         } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
             app.randomMode = (app.randomMode + 1) % 4;
         } else if (button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
@@ -1846,7 +1896,7 @@ bool init(App& app, const std::string& root) {
         // on the first run: otherwise a fixed asset (say a transparent explosion
         // sheet) never reaches an SD card that already has the old copy.
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-        const char* kSkinVersion = "11";
+        const char* kSkinVersion = "12";
         bool needsCopy = false;
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);
@@ -1934,6 +1984,12 @@ bool init(App& app, const std::string& root) {
     app.cachePath = "library.dat";
 #endif
     songdb::load(app.cachePath, app.cache);
+#ifdef __SWITCH__
+    app.scorePath = "sdmc:/switch/bms-nx/scores.dat";
+#else
+    app.scorePath = "scores.dat";
+#endif
+    songdb::loadScores(app.scorePath, app.scores);
 
     // A plain directory walk first: it only stats files, so a library that has
     // not changed is ready immediately from the cache.

@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <cstring>
 #include <sstream>
 
 namespace songdb {
@@ -116,6 +117,55 @@ void diff(const std::vector<Entry>& cached, const std::vector<bms::Entry>& found
     removed = 0;
     for (const Entry& e : cached)
         if (seen.find(e.path) == seen.end()) removed++;
+}
+
+bool loadScores(const std::string& path, std::vector<Score>& out) {
+    std::ifstream f(path);
+    if (!f) return false;
+    std::string line;
+    std::getline(f, line);
+    if (line.rfind("bms-nx-scores 1", 0) != 0) return false;
+
+    out.clear();
+    while (std::getline(f, line)) {
+        std::istringstream ss(line);
+        std::string tok;
+        Score score;
+        while (std::getline(ss, tok, '\t')) {
+            if (tok.rfind("p=", 0) == 0) score.path = tok.substr(2);
+            else if (tok.rfind("x=", 0) == 0) score.exScore = std::atoi(tok.c_str() + 2);
+            else if (tok.rfind("a=", 0) == 0) score.accuracy = std::atof(tok.c_str() + 2);
+            else if (tok.rfind("c=", 0) == 0) score.maxCombo = std::atoi(tok.c_str() + 2);
+            else if (tok.rfind("n=", 0) == 0) {
+                const char* p2 = tok.c_str() + 2;
+                for (int i = 0; i < 5; i++) {
+                    score.counts[i] = std::atoi(p2);
+                    const char* comma = std::strchr(p2, ',');
+                    p2 = comma ? comma + 1 : p2 + std::strlen(p2);
+                }
+            }
+        }
+        if (!score.path.empty()) out.push_back(std::move(score));
+    }
+    return true;
+}
+
+bool saveScores(const std::string& path, const std::vector<Score>& scores) {
+    std::ofstream f(path, std::ios::trunc);
+    if (!f) return false;
+    f << "bms-nx-scores 1\n";
+    for (const Score& s : scores) {
+        f << "p=" << escape(s.path) << "\tx=" << s.exScore << "\ta=" << s.accuracy
+          << "\tc=" << s.maxCombo << "\tn=" << s.counts[0] << ',' << s.counts[1] << ','
+          << s.counts[2] << ',' << s.counts[3] << ',' << s.counts[4] << "\n";
+    }
+    return static_cast<bool>(f);
+}
+
+const Score* bestFor(const std::vector<Score>& scores, const std::string& chartPath) {
+    for (const Score& s : scores)
+        if (s.path == chartPath) return &s;
+    return nullptr;
 }
 
 }  // namespace songdb
