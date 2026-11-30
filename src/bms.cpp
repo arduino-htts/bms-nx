@@ -471,29 +471,83 @@ void scanFolder(const std::string& root, std::vector<Entry>& out, int maxDepth) 
     std::sort(out.begin(), out.end(), [](const Entry& a, const Entry& b) { return a.title < b.title; });
 }
 
+namespace {
+
+// Charts routinely declare "kick.wav" while the rip only contains "KICK.OGG":
+// the author transcoded the audio but never edited the #WAV lines. Every
+// mainline player tolerates that, so resolve names case-insensitively against
+// the real directory contents and fall back to the other common extensions.
+struct DirListing {
+    std::map<std::string, std::string> byLowerName;  // lower name -> actual name
+};
+
+const DirListing& listingFor(const std::string& dir) {
+    static std::map<std::string, DirListing> cache;
+    auto it = cache.find(dir);
+    if (it != cache.end()) return it->second;
+
+    DirListing listing;
+    if (DIR* d = opendir(dir.c_str())) {
+        while (struct dirent* de = readdir(d)) {
+            std::string name = de->d_name;
+            if (name == "." || name == "..") continue;
+            std::string lower = name;
+            for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            listing.byLowerName.emplace(std::move(lower), std::move(name));
+        }
+        closedir(d);
+    }
+    return cache.emplace(dir, std::move(listing)).first->second;
+}
+
+std::string lower(std::string v) {
+    for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return v;
+}
+
+}  // namespace
+
 std::string resolveKeysound(const Chart& chart, const std::string& declared) {
     if (declared.empty()) return std::string();
-    auto exists = [](const std::string& p) {
-        struct stat st{};
-        return stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
-    };
     std::string base = chart.dir;
     if (!base.empty() && base.back() != '/') base += '/';
 
-    std::vector<std::string> candidates{declared};
-    std::string lowered = declared;
-    for (char& c : lowered) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (lowered != declared) candidates.push_back(lowered);
-    // BMS charts often declare .wav while the rip shipped .ogg
-    size_t dot = lowered.find_last_of('.');
-    std::string stem = (dot == std::string::npos) ? lowered : lowered.substr(0, dot);
-    candidates.push_back(stem + ".wav");
-    candidates.push_back(stem + ".ogg");
-    candidates.push_back(stem + ".mp3");
+    std::string wanted = declared;
+    for (char& c : wanted)
+        if (c == '\\') c = '/';  // some charts use Windows separators
+    const std::string key = lower(wanted);
 
-    for (const std::string& c : candidates) {
-        std::string full = base + c;
-        if (exists(full)) return full;
+    static const char* kExtensions[] = {".ogg", ".wav", ".mp3", ".flac", ".opus", ".m4a"};
+    const size_t slash = key.find_last_of('/');
+    const std::string relDir = (slash == std::string::npos) ? std::string() : key.substr(0, slash + 1);
+    const std::string baseName = (slash == std::string::npos) ? key : key.substr(slash + 1);
+    const size_t dot = baseName.find_last_of('.');
+    const std::string stem = (dot == std::string::npos) ? baseName : baseName.substr(0, dot);
+
+    auto isFile = [](const std::string& path) {
+        struct stat st{};
+        return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+    };
+
+    // 1. The declared path as written, which also covers subdirectories.
+    if (isFile(base + wanted)) return base + wanted;
+    if (isFile(base + key)) return base + key;
+
+    // 2. Same directory, same stem, other container. This is the common
+    //    "converted to ogg but the #WAV line still says .wav" case.
+    for (const char* ext : kExtensions) {
+        const std::string candidate = base + relDir + stem + ext;
+        if (isFile(candidate)) return candidate;
+    }
+
+    // 3. Case-insensitive match against the real directory listing, which also
+    //    catches declared .ogg files stored as .OGG on a case-sensitive FS.
+    const DirListing& listing = listingFor(chart.dir);
+    auto hit = listing.byLowerName.find(baseName);
+    if (hit != listing.byLowerName.end()) return base + hit->second;
+    for (const char* ext : kExtensions) {
+        auto alt = listing.byLowerName.find(stem + ext);
+        if (alt != listing.byLowerName.end()) return base + alt->second;
     }
     return std::string();
 }

@@ -5,6 +5,11 @@
 // whose first data line is "#00111" starts one measure (4 beats) in.
 #include <cmath>
 #include <cstdio>
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
 #include <string>
 #include <vector>
 
@@ -330,6 +335,46 @@ void testNestedRandomBlocks() {
           std::to_string(c.scoredNoteCount));
 }
 
+
+// Charts often declare #WAV01 kick.wav while the folder only has KICK.OGG.
+// Resolution must be case-insensitive and extension-tolerant.
+void testKeysoundFallsBackToOtherExtension() {
+    const char* dir = "keysound_case_test";
+    std::remove(dir);
+#ifdef _WIN32
+    _mkdir(dir);
+#else
+    mkdir(dir, 0755);
+#endif
+    const char* oggPath = "keysound_case_test/KICK.OGG";
+    FILE* f = std::fopen(oggPath, "wb");
+    check(f != nullptr, "temp ogg created");
+    if (!f) return;
+    std::fclose(f);
+
+    bms::Chart c;
+    std::string err;
+    const std::string chart = "#BPM 120\n#WAV01 kick.wav\n#00111:01\n";
+    check(bms::parseText(chart, std::string(dir) + "/song.bms", c, err), "chart parses", err);
+
+    const std::string resolved = bms::resolveKeysound(c, "kick.wav");
+    check(resolved.size() > 0, "declared .wav resolves to something");
+    bool endsWithOgg = resolved.size() > 4 &&
+                       (resolved.compare(resolved.size() - 4, 4, ".OGG") == 0 ||
+                        resolved.compare(resolved.size() - 4, 4, ".ogg") == 0);
+    check(endsWithOgg, "falls back to the ogg file that exists", resolved);
+
+    std::remove(oggPath);
+    std::remove((std::string(dir) + "/song.bms").c_str());
+#ifdef _WIN32
+    _rmdir(dir);
+#else
+    rmdir(dir);
+#endif
+
+    check(bms::resolveKeysound(c, "nothing.wav").empty(), "missing keysound resolves to empty");
+}
+
 }  // namespace
 
 int main() {
@@ -346,6 +391,7 @@ int main() {
     testWavDecode();
     testBgaChannelsAreIgnored();
     testNestedRandomBlocks();
+    testKeysoundFallsBackToOtherExtension();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
