@@ -653,7 +653,11 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
     // Left column reserved for the gauge, as in the layout sketch.
     const int gaugeW = kGaugeWidth;
     const int scratchW = textured ? sk.scratchWidth : kScratchWidth;
-    const int panelW = textured ? (sk.scratchWidth + (lanes - 1) * sk.laneWidth) : kFieldWidth;
+    // The panel width is fixed by the skin/layout, and the lanes divide all of
+    // it: a 5 key chart gets wider lanes rather than two leftover columns.
+    int panelW = kFieldWidth;
+    if (textured && sk.panelRect.w > 0) panelW = sk.panelRect.w;
+    else if (textured) panelW = sk.scratchWidth + 7 * sk.laneWidth;
     // Lanes share whatever is left, so a 5 key chart gets wider lanes.
     const int keyW = (keys > 0) ? (panelW - gaugeW - scratchW) / keys : kKeyWidth;
     const int fieldWidth = gaugeW + scratchW + keys * keyW;
@@ -701,8 +705,12 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
                 const int frame = static_cast<int>(since / std::max(1, sk.explosionFrameMs));
                 const int cx = x + w / 2 - sk.explosionW / 2;
                 const int cy = judgeY - sk.explosionH / 2;
+                // Additive blending makes the dark parts of the sheet vanish
+                // regardless of its alpha, which is what a light effect wants.
+                SDL_SetTextureBlendMode(sk.explosion, SDL_BLENDMODE_ADD);
                 skin::drawFrame(app.renderer, sk.explosion, frame, sk.explosionFrames,
                                 skin::Rect{cx, cy, sk.explosionW, sk.explosionH});
+                SDL_SetTextureBlendMode(sk.explosion, SDL_BLENDMODE_BLEND);
             }
         }
         if (since >= 0.0 && since < 180.0) {

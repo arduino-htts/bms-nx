@@ -75,6 +75,7 @@ enum {
 
 enum {
     SDL_BLENDMODE_NONE = 0,
+    SDL_BLENDMODE_ADD = 2,
     SDL_BLENDMODE_BLEND = 1,
 };
 
