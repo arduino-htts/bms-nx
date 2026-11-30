@@ -388,10 +388,13 @@ void testPlayerTwoChannelsPlay() {
         "#00101:01\n";  // shared BGM
     bms::Chart c = parseOk(text, "2P chart parses");
     check(c.scoredNoteCount == 3, "2P notes are scored too", std::to_string(c.scoredNoteCount));
-    bool saw2pScratch = false;
-    for (const auto& n : c.notes)
-        if (n.lane == 0) saw2pScratch = true;
-    check(saw2pScratch, "2P scratch maps to lane 0");
+    bool saw2pKey = false, saw2pScratch = false;
+    for (const auto& n : c.notes) {
+        if (n.lane == 9) saw2pKey = true;      // channel 21 -> 2P key 1
+        if (n.lane == 8) saw2pScratch = true;  // channel 26 -> 2P scratch
+    }
+    check(saw2pKey, "channel 21 maps to 2P key lane 9");
+    check(saw2pScratch, "channel 26 maps to 2P scratch lane 8");
 }
 
 }  // namespace

@@ -13,7 +13,7 @@ namespace bms {
 
 // Lane index used by the player. -1 marks an unscored keysound (BGM channel).
 constexpr int kLaneNone = -1;
-constexpr int kLaneCount = 8;  // 7 keys + scratch
+constexpr int kLaneCount = 16;  // 1P: 7 keys + scratch, 2P: 7 keys + scratch
 
 struct Note {
     double timeMs = 0.0;  // absolute position from chart start

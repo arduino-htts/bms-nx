@@ -62,27 +62,39 @@ bool isChartExtension(const std::string& name) {
 }
 
 // Lane for a note channel; -1 when the channel is not a playable lane.
+// Channel table, matching the BMS spec as implemented by Bemuse:
+//   1P: 11..15, 18, 19 = keys 1-7, 16 = scratch
+//   2P: 21..25, 28, 29 = keys 8-14, 26 = scratch 2
+//   5x / 6x are the long-note variants of the same layout.
+// Everything else (01 is BGM, handled separately) is an identifier channel:
+// 02 measure length, 03/08 BPM, 04/06/07/0A BGA, 09 STOP, SC/SP scroll & speed,
+// D1..D9 and E1..E9 landmines. None of those play a keysound.
 int laneForChannel(const std::string& ch) {
     if (ch.size() != 2) return -1;
-    // '2' is the player-2 side of a double play chart. A 7+7 chart splits the
-    // arrangement across both sides, so ignoring 2P loses half the keysounds and
-    // the song comes out thin. Both sides share one playfield for now.
-    if (ch[0] == '1' || ch[0] == '2' || ch[0] == '5') {
-        // Layout order is scratch first, then keys 1-7, like LR2/beatoraja:
-        //   16 -> lane 0 (scratch), 11..15 -> 1..5, 18 -> 6, 19 -> 7
-        switch (ch[1]) {
-            case '6': return 0;  // scratch
-            case '1': return 1;
-            case '2': return 2;
-            case '3': return 3;
-            case '4': return 4;
-            case '5': return 5;
-            case '8': return 6;
-            case '9': return 7;
-            default: return -1;
-        }
+    int base = -1;
+    switch (ch[0]) {
+        case '1':  // 1P keys
+        case '5':  // 1P long notes
+            base = 0;
+            break;
+        case '2':  // 2P keys
+        case '6':  // 2P long notes
+            base = 8;
+            break;
+        default:
+            return -1;
     }
-    return -1;
+    switch (ch[1]) {
+        case '6': return base + 0;  // scratch
+        case '1': return base + 1;
+        case '2': return base + 2;
+        case '3': return base + 3;
+        case '4': return base + 4;
+        case '5': return base + 5;
+        case '8': return base + 6;
+        case '9': return base + 7;
+        default: return -1;
+    }
 }
 
 bool isLongNoteChannel(const std::string& ch) { return ch.size() == 2 && ch[0] == '5'; }

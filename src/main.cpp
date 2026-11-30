@@ -262,57 +262,72 @@ void updatePlay(App& app) {
     }
 }
 
+// One 8 lane field (7 keys + scratch). `laneBase` is 0 for 1P, 8 for 2P.
+void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) {
+    const int fieldWidth = 8 * kLaneWidth;
+    drawRect(app.renderer, left - 6, 72, fieldWidth + 12, kPlayfieldHeight + 72, 14, 18, 28);
+    for (int i = 0; i < 8; i++) {
+        const int x = left + i * kLaneWidth;
+        if (i == 0) drawRect(app.renderer, x, 72, kLaneWidth - 2, kJudgeLineY - 72, 24, 22, 44);
+        else drawRect(app.renderer, x, 72, kLaneWidth - 2, kJudgeLineY - 72, 18, 22, 34);
+        if (i > 0) drawRect(app.renderer, x - 1, 72, 1, kJudgeLineY - 72, 40, 50, 78, 160);
+    }
+    drawRect(app.renderer, left, kJudgeLineY, fieldWidth, 4, 255, 90, 120);
+
+    PlaySession& p = app.play;
+    for (const bms::Note& n : p.chart.notes) {
+        if (n.lane < laneBase || n.lane >= laneBase + 8) continue;
+        const double delta = n.timeMs - nowMs;
+        if (delta > windowMs) break;  // notes are sorted by time
+        if (delta < -200.0) continue;
+        const int slot = n.lane - laneBase;
+        const int x = left + slot * kLaneWidth + 6;
+        const int y = kJudgeLineY - static_cast<int>(delta * kPixelsPerMs) - 10;
+        if (y < 72 || y > kJudgeLineY + 8) continue;
+        Uint8 r = 120, g = 200, b = 255;
+        if (slot == 0) {
+            r = 255;
+            g = 140;
+            b = 120;
+        } else if (slot == 7) {
+            r = 200;
+            g = 220;
+            b = 255;
+        }
+        drawRect(app.renderer, x, y, kLaneWidth - 14, 18, r, g, b);
+    }
+}
+
 void renderPlay(App& app) {
     PlaySession& p = app.play;
     SDL_SetRenderDrawColor(app.renderer, 6, 8, 14, 255);
     SDL_RenderClear(app.renderer);
 
-    const int fieldWidth = kLaneCount * kLaneWidth;
-    const int fieldLeft = (kWidth - fieldWidth) / 2;
-
-    drawRect(app.renderer, fieldLeft - 6, 72, fieldWidth + 12, kPlayfieldHeight + 72, 14, 18, 28);
-    for (int lane = 0; lane < kLaneCount; lane++) {
-        const int x = fieldLeft + lane * kLaneWidth;
-        if (lane == 0) drawRect(app.renderer, x, 72, kLaneWidth - 2, kJudgeLineY - 72, 24, 22, 44);
-        else drawRect(app.renderer, x, 72, kLaneWidth - 2, kJudgeLineY - 72, 18, 22, 34);
-        if (lane > 0) drawRect(app.renderer, x - 1, 72, 1, kJudgeLineY - 72, 40, 50, 78, 160);
-    }
-    drawRect(app.renderer, fieldLeft, kJudgeLineY, fieldWidth, 4, 255, 90, 120);
-
-    if (!p.error.empty()) {
-        font::drawText(app.renderer, fieldLeft, 200, 2, "PLAYBACK ERROR", 255, 120, 120);
-        font::drawText(app.renderer, fieldLeft, 250, 1, p.error, 255, 170, 170);
-    } else {
-        const double windowMs = static_cast<double>(kJudgeLineY - 72) / kPixelsPerMs;
-        for (const bms::Note& n : p.chart.notes) {
-            if (n.lane < 0) continue;
-            const double delta = n.timeMs - p.nowMs;
-            if (delta > windowMs) break;  // notes are sorted by time
-            if (delta < -200.0) continue;
-            const int lane = std::min(n.lane, kLaneCount - 1);
-            const int x = fieldLeft + lane * kLaneWidth + 6;
-            const int y = kJudgeLineY - static_cast<int>(delta * kPixelsPerMs) - 10;
-            if (y < 72 || y > kJudgeLineY + 8) continue;
-            Uint8 r = 120, g = 200, b = 255;
-            if (lane == 0) {  // scratch
-                r = 255;
-                g = 140;
-                b = 120;
-            } else if (lane == 7) {
-                r = 200;
-                g = 220;
-                b = 255;
-            }
-            drawRect(app.renderer, x, y, kLaneWidth - 14, 18, r, g, b);
+    bool doublePlay = false;
+    for (const bms::Note& n : p.chart.notes)
+        if (n.lane >= 8) {
+            doublePlay = true;
+            break;
         }
+
+    const double windowMs = static_cast<double>(kJudgeLineY - 72) / kPixelsPerMs;
+    if (!p.error.empty()) {
+        font::drawText(app.renderer, 40, 200, 2, "PLAYBACK ERROR", 255, 120, 120);
+        font::drawText(app.renderer, 40, 250, 1, p.error, 255, 170, 170);
+    } else if (doublePlay) {
+        // 7+7: 1P on the left half, 2P mirrored on the right.
+        drawField(app, 8, 0, p.nowMs, windowMs);
+        drawField(app, kWidth / 2 + 8, 8, p.nowMs, windowMs);
+    } else {
+        drawField(app, (kWidth - 8 * kLaneWidth) / 2, 0, p.nowMs, windowMs);
     }
 
     drawHeader(app, p.chart.title.empty() ? "PLAY" : p.chart.title);
     char hud[192];
-    std::snprintf(hud, sizeof hud, "%s / %s   VOICES %d   DROPPED %d",
+    std::snprintf(hud, sizeof hud, "%s / %s   VOICES %d   DROPPED %d%s",
                   bms::formatTime(p.nowMs).c_str(), bms::formatTime(p.chart.lengthMs).c_str(),
-                  audio::activeVoices(), audio::droppedTriggers());
-    font::drawText(app.renderer, fieldLeft, 610, 1, hud, 150, 200, 230);
+                  audio::activeVoices(), audio::droppedTriggers(), doublePlay ? "   DP" : "");
+    font::drawText(app.renderer, 24, 610, 1, hud, 150, 200, 230);
     drawFooter(app, "B/PLUS: STOP   (AUTOPLAY)");
 }
 
