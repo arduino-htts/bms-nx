@@ -988,9 +988,6 @@ void renderPlay(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 6, 8, 14, 255);
     SDL_RenderClear(app.renderer);
 
-    // Jacket behind everything when there is no BGA to show.
-    if (bga::showingStage(app.bgaPlayer)) bga::drawCover(app.bgaPlayer, 0, 0, kWidth, kHeight);
-
     bool doublePlay = false;
     for (const bms::Note& n : p.chart.notes)
         if (n.lane >= 8) {
@@ -1021,11 +1018,14 @@ void renderPlay(App& app) {
 
     // The jacket is a backdrop for the whole screen; real BGA lives beside the
     // playfield in the space the field does not use.
-    if (!doublePlay && !bga::showingStage(app.bgaPlayer)) {
+    if (!doublePlay) {
+        // Both the BGA and the jacket are confined to this area, so neither can
+        // spill over the lanes. Cover keeps the artwork filling the slot.
         if (fieldL + fieldW + 40 < kWidth)
-            bga::draw(app.bgaPlayer, fieldL + fieldW + 8, 0, kWidth - fieldL - fieldW - 16, kHeight);
+            bga::drawCover(app.bgaPlayer, fieldL + fieldW + 8, 0,
+                           kWidth - fieldL - fieldW - 16, kHeight);
         else if (fieldL > 40)
-            bga::draw(app.bgaPlayer, 8, 0, fieldL - 16, kHeight);
+            bga::drawCover(app.bgaPlayer, 8, 0, fieldL - 16, kHeight);
     }
 
     if (!(app.skin.loaded && app.skin.panel))
