@@ -110,7 +110,9 @@ struct PlaySession {
     int counts[5] = {0, 0, 0, 0, 0};
     std::string lastJudge;
     double lastJudgeMs = -1.0e9;
-    double laneHitMs[bms::kLaneCount] = {0};
+    double laneHitMs[bms::kLaneCount] = {0};      // beam: follows the button
+    double laneBurstMs[bms::kLaneCount] = {0};    // explosion: follows a hit
+    bool laneHeld[bms::kLaneCount] = {false};
 };
 
 struct App {
@@ -541,7 +543,10 @@ void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound) {
     p.lastJudge = judge::name(r);
     p.lastJudgeMs = p.nowMs;
     const int lane = p.chart.notes[noteIndex].lane;
-    if (lane >= 0 && lane < bms::kLaneCount) p.laneHitMs[lane] = p.nowMs;
+    if (lane >= 0 && lane < bms::kLaneCount) {
+        // A miss produces no burst; the beam is driven by the buttons instead.
+        if (r != judge::Result::Poor && playSound) p.laneBurstMs[lane] = p.nowMs;
+    }
 
     const bms::Note& n = p.chart.notes[noteIndex];
     if (playSound && n.wav > 0 && static_cast<size_t>(n.wav) < p.sounds.size()) {
@@ -700,9 +705,10 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         const int lane = laneBase + slot;
         const double since = nowMs - p.laneHitMs[lane];
         if (textured && sk.explosion && sk.explosionFrames > 0) {
+            const double burst = nowMs - p.laneBurstMs[lane];
             const double total = sk.explosionFrames * sk.explosionFrameMs;
-            if (since >= 0.0 && since < total) {
-                const int frame = static_cast<int>(since / std::max(1, sk.explosionFrameMs));
+            if (burst >= 0.0 && burst < total) {
+                const int frame = static_cast<int>(burst / std::max(1, sk.explosionFrameMs));
                 const int cx = x + w / 2 - sk.explosionW / 2;
                 const int cy = judgeY - sk.explosionH / 2;
                 // Additive blending makes the dark parts of the sheet vanish
@@ -825,6 +831,23 @@ int fieldLeftOf(App& app) {
     return (kWidth - kFieldWidth) / 2;
 }
 
+// Centre of the lanes themselves (the gauge column is not part of it), which is
+// what the judgement text and the combo should sit on.
+int fieldCenterOf(App& app) {
+    const int left = fieldLeftOf(app);
+    const int lanes = app.play.laneCount > 0 ? app.play.laneCount : 8;
+    const int keys = lanes - 1;
+    int panelW = kFieldWidth;
+    if (app.skin.loaded) {
+        panelW = (app.skin.panelRect.w > 0) ? app.skin.panelRect.w
+                                            : (app.skin.scratchWidth + 7 * app.skin.laneWidth);
+    }
+    const int scratchW = app.skin.loaded ? app.skin.scratchWidth : kScratchWidth;
+    const int keyW = keys > 0 ? (panelW - kGaugeWidth - scratchW) / keys : kKeyWidth;
+    const int lanesW = scratchW + keys * keyW;
+    return left + kGaugeWidth + lanesW / 2;
+}
+
 int fieldWidthOf(App& app) {
     if (app.skin.loaded)
         return app.skin.scratchWidth + (laneCountOf(app) - 1) * app.skin.laneWidth;
@@ -843,7 +866,7 @@ std::string fitText(const std::string& text, int scale, int maxWidth) {
     return out.empty() ? std::string() : out + "...";
 }
 
-void drawJudgeAndCombo(App& app, int fieldLeft, int fieldWidth) {
+void drawJudgeAndCombo(App& app, int, int) {
     PlaySession& p = app.play;
     const skin::Skin& sk = app.skin;
     const int judgeY = sk.loaded ? sk.judgeY : kJudgeLineY;
@@ -888,7 +911,7 @@ void drawJudgeAndCombo(App& app, int fieldLeft, int fieldWidth) {
     const double scale = 1.0 + 0.30 * bounce;
     const int w = static_cast<int>(baseW * scale);
     const int h = static_cast<int>(baseH * scale);
-    const int centerX = fieldLeft + fieldWidth / 2;
+    const int centerX = fieldCenterOf(app);
     const int jy = textY - static_cast<int>(14.0 * bounce);
 
     if (visible) {
@@ -1032,8 +1055,13 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
         return;
     }
     if (app.screen == Screen::Play) {
-        if (key == SDLK_TAB) app.play.autoplay = !app.play.autoplay;
-        else pressLane(app, laneForKey(app, scancode));
+        if (key == SDLK_TAB) {
+            app.play.autoplay = !app.play.autoplay;
+            return;
+        }
+        const int lane = laneForKey(app, scancode);
+        if (lane >= 0) app.play.laneHeld[lane] = true;
+        pressLane(app, lane);
         return;
     }
     if (app.screen == Screen::Keys) {
@@ -1071,6 +1099,11 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
     }
 }
 
+// Releasing a key or button clears the beam for that lane.
+void releaseLane(App& app, int lane) {
+    if (lane >= 0 && lane < bms::kLaneCount) app.play.laneHeld[lane] = false;
+}
+
 void handlePadButton(App& app, Uint8 button) {
     app.lastButton = static_cast<int>(button);
 
@@ -1083,7 +1116,9 @@ void handlePadButton(App& app, Uint8 button) {
             app.play.autoplay = !app.play.autoplay;
             return;
         }
-        pressLane(app, laneForButton(app, button));
+        const int lane = laneForButton(app, button);
+        if (lane >= 0) app.play.laneHeld[lane] = true;
+        pressLane(app, lane);
         return;
     }
     if (app.screen == Screen::Keys) {
@@ -1216,7 +1251,7 @@ bool init(App& app, const std::string& root) {
         // on the first run: otherwise a fixed asset (say a transparent explosion
         // sheet) never reaches an SD card that already has the old copy.
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-        const char* kSkinVersion = "2";
+        const char* kSkinVersion = "3";
         bool needsCopy = false;
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);
@@ -1317,6 +1352,14 @@ int main(int argc, char** argv) {
                 case SDL_QUIT:
                     app.running = false;
                     break;
+                case SDL_KEYUP:
+                    if (app.screen == Screen::Play)
+                        releaseLane(app, laneForKey(app, event.key.keysym.scancode));
+                    break;
+                case SDL_CONTROLLERBUTTONUP:
+                    if (app.screen == Screen::Play)
+                        releaseLane(app, laneForButton(app, event.cbutton.button));
+                    break;
                 case SDL_KEYDOWN:
                     // Only escaping the loading screen is allowed while it runs.
                     if (app.screen == Screen::Loading) {
@@ -1362,7 +1405,11 @@ int main(int argc, char** argv) {
                         }
                     } else if (app.screen == Screen::Play) {
                         const int lane = keymap::laneForAxis(app.keys, axis, value);
-                        if (lane >= 0 && value != 0) pressLane(app, lane);
+                        if (lane >= 0) {
+                            const bool down = value > 16000 || value < -16000;
+                            if (down && !app.play.laneHeld[lane]) pressLane(app, lane);
+                            app.play.laneHeld[lane] = down;
+                        }
                     }
                     break;
                 }
