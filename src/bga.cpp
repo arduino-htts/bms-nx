@@ -15,7 +15,7 @@ SDL_Texture* loadTexture(SDL_Renderer* renderer, const std::string& path) {
     unsigned char* pixels = stbi_load(path.c_str(), &w, &h, &channels, 4);
     if (!pixels) return nullptr;
     SDL_Texture* tex =
-        SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
+        SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
     if (!tex) {
         stbi_image_free(pixels);
         return nullptr;

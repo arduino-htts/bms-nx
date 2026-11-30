@@ -551,6 +551,14 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
 
     if (!textured) drawRect(app.renderer, left, judgeY, fieldWidth, 4, 255, 90, 120);
 
+    // With fewer lanes than the panel was drawn for, cover the leftover space.
+    if (textured && sk.cover) {
+        const int fullWidth = sk.scratchWidth + 7 * sk.laneWidth;
+        if (fieldWidth < fullWidth)
+            skin::draw(app.renderer, sk.cover,
+                       skin::Rect{left + fieldWidth, laneY, fullWidth - fieldWidth, laneH});
+    }
+
     for (size_t idx = 0; idx < p.chart.notes.size(); idx++) {
         const bms::Note& n = p.chart.notes[idx];
         if (n.lane < laneBase || n.lane >= laneBase + lanes) continue;
@@ -803,43 +811,19 @@ void renderPlay(App& app) {
     if (!(app.skin.loaded && app.skin.panel))
         drawRect(app.renderer, 0, hudY, kWidth, kHeight - hudY, 10, 12, 20);
 
-    // Info bar: title / subtitle on the left, artist / sub-artist on the right.
-    // Everything is clipped to the panel so it cannot overlap the playfield.
-    const int textMax = fieldW - 16;
-    const std::string title =
-        fitText(p.chart.title.empty() ? std::string("PLAY") : p.chart.title, 1, textMax);
-    font::drawText(app.renderer, fieldL + 8, hudY + 8, 1, title, 235, 240, 255);
-    if (!p.chart.subtitle.empty())
-        font::drawText(app.renderer, fieldL + 8, hudY + 28, 1, fitText(p.chart.subtitle, 1, textMax),
-                       170, 190, 220);
-    if (!p.chart.artist.empty())
-        font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 8, 1, font::Align::Right,
-                              fitText(p.chart.artist, 1, textMax / 2), 150, 175, 210);
-    if (!p.chart.subartist.empty())
-        font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 28, 1, font::Align::Right,
-                              fitText(p.chart.subartist, 1, textMax / 2), 130, 150, 190);
-
-    drawJudgeAndCombo(app, fieldLeftOf(app), fieldWidthOf(app));
-
+    // Info bar: score and accuracy only. Everything else crowded the panel.
     const int total = p.chart.scoredNoteCount > 0 ? p.chart.scoredNoteCount : 1;
     const double accuracy =
         100.0 * static_cast<double>(p.exScore) / (2.0 * static_cast<double>(total));
 
     char line[128];
-    std::snprintf(line, sizeof line, "SCORE %d", p.exScore * 1000 / total);
-    font::drawText(app.renderer, fieldL + 8, hudY + 52, 1, line, 120, 200, 240);
-    std::snprintf(line, sizeof line, "ACC %.2f%%", accuracy);
-    font::drawText(app.renderer, fieldL + 8, hudY + 72, 1, line, 120, 200, 240);
+    font::drawText(app.renderer, fieldL + 8, hudY + 8, 1, "SCORE", 120, 170, 210);
+    std::snprintf(line, sizeof line, "%d", p.exScore * 1000 / total);
+    font::drawText(app.renderer, fieldL + 8, hudY + 28, 1, line, 235, 240, 255);
 
-    std::snprintf(line, sizeof line, "PG %d  GR %d  GD %d  BD %d  PR %d  %s", p.counts[0],
-                  p.counts[1], p.counts[2], p.counts[3], p.counts[4],
-                  p.autoplay ? "AUTO" : "PLAY");
-    font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 52, 1, font::Align::Right, line,
-                          130, 160, 200);
-    std::snprintf(line, sizeof line, "%s / %s", bms::formatTime(p.nowMs).c_str(),
-                  bms::formatTime(p.chart.lengthMs).c_str());
-    font::drawTextAligned(app.renderer, fieldL + fieldW - 8, hudY + 72, 1, font::Align::Right, line,
-                          130, 160, 200);
+    font::drawText(app.renderer, fieldL + 8, hudY + 56, 1, "ACCURACY", 120, 170, 210);
+    std::snprintf(line, sizeof line, "%.2f%%", accuracy);
+    font::drawText(app.renderer, fieldL + 8, hudY + 76, 1, line, 235, 240, 255);
 
     drawFooter(app, p.autoplay ? "B/PLUS: STOP   MINUS: PLAY MODE" : "B/PLUS: STOP   MINUS: AUTOPLAY");
 }

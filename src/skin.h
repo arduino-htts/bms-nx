@@ -70,6 +70,9 @@ struct Skin {
     SDL_Texture* panel = nullptr;
     SDL_Texture* lane[8] = {nullptr};
     SDL_Texture* note[8] = {nullptr};
+    // Covers the area the active layout does not use (e.g. the two missing key
+    // columns of a 5 key chart drawn on a 7 key panel).
+    SDL_Texture* cover = nullptr;
     SDL_Texture* glow = nullptr;  // EZ2 assist line; only shown when enabled
     SDL_Texture* beam[8] = {nullptr};  // beam_0 is the scratch beam
     SDL_Texture* explosion = nullptr;

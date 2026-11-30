@@ -139,7 +139,8 @@ int SDL_SetHint(const char* name, const char* value);
 struct SDL_Texture;
 
 enum {
-    SDL_PIXELFORMAT_ARGB8888 = 0x16362004,
+    SDL_PIXELFORMAT_RGBA32 = 0
+    ,SDL_PIXELFORMAT_ARGB8888 = 0x16362004,
     SDL_TEXTUREACCESS_STATIC = 0,
     SDL_TEXTUREACCESS_STREAMING = 1,
 };

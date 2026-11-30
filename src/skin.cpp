@@ -70,7 +70,7 @@ SDL_Texture* loadTexture(SDL_Renderer* renderer, const std::string& path) {
         std::printf("skin: cannot load %s (%s)\n", path.c_str(), stbi_failure_reason());
         return nullptr;
     }
-    SDL_Texture* tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+    SDL_Texture* tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
                                          SDL_TEXTUREACCESS_STATIC, w, h);
     if (!tex) {
         stbi_image_free(pixels);
@@ -210,6 +210,7 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
         return loadTexture(renderer, dir + "/" + name);
     };
     // The glow is really the EZ2 assist line, so it keeps its own key.
+    out.cover = loadNamed("textures.lane_cover");
     out.glow = loadNamed("textures.note_glow");
     out.explosion = loadNamed("textures.explosion");
     out.judge = loadNamed("textures.judge");
@@ -309,6 +310,7 @@ void unload(Skin& s) {
         drop(s.note[i]);
         drop(s.beam[i]);
     }
+    drop(s.cover);
     drop(s.glow);
     drop(s.explosion);
     drop(s.judge);
