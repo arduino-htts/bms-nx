@@ -62,6 +62,7 @@ bool load(const std::string& path, std::vector<Entry>& out) {
             else if (tok.rfind("g=", 0) == 0) e.stageFile = tok.substr(2);
             else if (tok.rfind("d=", 0) == 0) e.difficulty = std::atoi(tok.c_str() + 2);
             else if (tok.rfind("l=", 0) == 0) e.level = std::atoi(tok.c_str() + 2);
+            else if (tok.rfind("k=", 0) == 0) e.lanes = std::atoi(tok.c_str() + 2);
         }
         if (!e.path.empty()) out.push_back(std::move(e));
     }
@@ -75,7 +76,8 @@ bool save(const std::string& path, const std::vector<Entry>& entries) {
     for (const Entry& e : entries) {
         f << "p=" << escape(e.path) << "\tm=" << e.mtime << "\ts=" << e.size
           << "\tt=" << escape(e.title) << "\ta=" << escape(e.artist)
-          << "\tg=" << escape(e.stageFile) << "\td=" << e.difficulty << "\tl=" << e.level << "\n";
+          << "\tg=" << escape(e.stageFile) << "\td=" << e.difficulty << "\tl=" << e.level
+          << "\tk=" << e.lanes << "\n";
     }
     return static_cast<bool>(f);
 }
@@ -90,6 +92,12 @@ bool probe(const std::string& chartPath, Entry& out) {
     out.stageFile = chart.stageFile;
     out.difficulty = chart.difficulty;
     out.level = chart.playLevel;
+
+    // Key mode from the lanes the notes use; double play is rejected.
+    int maxLane = 0;
+    for (const bms::Note& n : chart.notes)
+        if (n.lane > maxLane) maxLane = n.lane;
+    out.lanes = (maxLane <= 5) ? 5 : (maxLane <= 7 ? 7 : 0);
     long long size = 0;
     out.mtime = stamp(chartPath, size);
     out.size = size;

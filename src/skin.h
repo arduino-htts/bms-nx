@@ -78,6 +78,8 @@ struct Skin {
     SDL_Texture* panel = nullptr;
     SDL_Texture* judgeLine = nullptr;  // drawn along the judgement position
     SDL_Texture* fadeTex = nullptr;    // note mask just above the judge line
+    // 5KEY / 7KEY / 9KEY badges for the detail screen (index 0 = 5, 1 = 7, 2 = 9).
+    SDL_Texture* modeBadge[3] = {nullptr};
     // Menu artwork: one shared background, plus a dedicated result background.
     SDL_Texture* menuBg = nullptr;
     SDL_Texture* defBg = nullptr;  // static backdrop for the menus

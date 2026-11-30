@@ -13,7 +13,7 @@ namespace songdb {
 
 // Bump this whenever the way a song's name is derived changes: the cache stores
 // the derived titles, so an older file would keep showing the old names.
-constexpr int kCacheVersion = 2;
+constexpr int kCacheVersion = 3;
 
 struct Entry {
     std::string path;
@@ -24,6 +24,9 @@ struct Entry {
     std::string stageFile;
     int difficulty = 0;
     int level = 0;
+    // 5, 7 or 9 for playable charts; 0 marks a double play chart, which is
+    // dropped because a handheld cannot present ten lanes meaningfully.
+    int lanes = 0;
 };
 
 // Best result for one chart, persisted separately from the library cache.

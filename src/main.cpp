@@ -170,6 +170,7 @@ struct App {
         std::string artist;
         std::string diffName; // HYPER
         int level = 0;
+        int lanes = 0;        // 5, 7 or 9
         int difficulty = 0;   // 1 BEGINNER .. 5 INSANE, 0 when unset
     };
     std::vector<ChartRow> folderRows;
@@ -490,6 +491,7 @@ void stepScan(App& app) {
     std::vector<bms::Entry> charts;
     charts.reserve(app.cache.size());
     for (const songdb::Entry& e : app.cache) {
+        if (e.lanes == 0) continue;
         bms::Entry entry;
         entry.path = e.path;
         entry.title = e.title;
@@ -635,6 +637,10 @@ void refreshFolderRows(App& app) {
             if (row.artist.empty()) row.artist = chart.artist;
             row.level = chart.playLevel;
             row.difficulty = chart.difficulty;
+            int maxLane = 0;
+            for (const bms::Note& n : chart.notes)
+                if (n.lane > maxLane) maxLane = n.lane;
+            row.lanes = (maxLane <= 5) ? 5 : 7;
         }
         // The difficulty suffix is whatever follows the song's common title.
         if (song->title.size() < row.title.size() &&
@@ -763,6 +769,20 @@ void renderInfo(App& app) {
             char high[64];
             std::snprintf(high, sizeof high, "HIGHSCORE : %d", best->exScore);
             font::drawText(app.renderer, 80, 452, 1, high, 235, 240, 255);
+        }
+    }
+
+    // Key mode badge, right of the option boxes.
+    if (app.skin.loaded) {
+        int badge = 1;  // 7KEY
+        if (app.chartCursor >= 0 && app.chartCursor < static_cast<int>(app.folderRows.size())) {
+            const int lanes = app.folderRows[static_cast<size_t>(app.chartCursor)].lanes;
+            badge = (lanes == 5) ? 0 : (lanes == 9 ? 2 : 1);
+        }
+        if (SDL_Texture* tex = app.skin.modeBadge[badge]) {
+            int tw = 0, th = 0;
+            SDL_QueryTexture(tex, nullptr, nullptr, &tw, &th);
+            if (tw > 0 && th > 0) skin::draw(app.renderer, tex, skin::Rect{562, 586, tw, th});
         }
     }
 
@@ -1336,6 +1356,8 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
                          static_cast<Uint8>(alpha / 2));
         }
     }
+    // A decorative panel can sit above the rails, under the notes.
+    if (textured && sk.panel && sk.panelLayer == 1) skin::draw(app.renderer, sk.panel, panelRect);
     // FADE: a mask that hides notes as they reach the judge line. It sits above
     // the notes but below the judgement text and the hit effects, and its bottom
     // edge stops at the judge line so the line stays visible.
@@ -1362,8 +1384,7 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         }
     }
 
-    // A decorative panel can sit above the rails, under the notes.
-    if (textured && sk.panel && sk.panelLayer == 1) skin::draw(app.renderer, sk.panel, panelRect);
+
 
     if (textured && sk.judgeLine) {
         int tw = 0, th = 0;
@@ -1942,7 +1963,7 @@ bool init(App& app, const std::string& root) {
         // on the first run: otherwise a fixed asset (say a transparent explosion
         // sheet) never reaches an SD card that already has the old copy.
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-        const char* kSkinVersion = "13";
+        const char* kSkinVersion = "14";
         bool needsCopy = false;
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);
@@ -2050,6 +2071,7 @@ bool init(App& app, const std::string& root) {
         std::vector<bms::Entry> charts;
         charts.reserve(app.cache.size());
         for (const songdb::Entry& e : app.cache) {
+            if (e.lanes == 0) continue;  // double play charts are not playable here
             bms::Entry entry;
             entry.path = e.path;
             entry.title = e.title;

@@ -325,6 +325,16 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
             out.fadeTex = loadTexture(renderer, guess);
         }
     }
+    {
+        static const char* kBadgeNames[3] = {"5key", "7key", "9key"};
+        for (int i = 0; i < 3; i++) {
+            const std::string path = dir + "/" + kBadgeNames[i] + ".png";
+            if (FILE* f = std::fopen(path.c_str(), "rb")) {
+                std::fclose(f);
+                out.modeBadge[i] = loadTexture(renderer, path);
+            }
+        }
+    }
     out.glow = loadNamed("textures.note_glow");
     out.explosion = loadNamed("textures.explosion");
     out.judge = loadNamed("textures.judge");
@@ -434,6 +444,7 @@ void unload(Skin& s) {
     drop(s.panel);
     drop(s.judgeLine);
     drop(s.fadeTex);
+    for (int i = 0; i < 3; i++) drop(s.modeBadge[i]);
     drop(s.menuBg);
     drop(s.defBg);
     drop(s.selectSong);
