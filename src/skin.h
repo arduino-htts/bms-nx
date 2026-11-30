@@ -28,6 +28,15 @@ struct Skin {
     int laneWidth = 44;     // one key column
     int scratchWidth = 72;  // the scratch column is wider
     int noteHeight = 20;    // taken from note.png so art is not stretched
+
+    // Decorative panel handling. Both panel and lane art are usually opaque, so
+    // one would hide the other:
+    //   panel_layer = back   panel behind the lanes (default)
+    //   panel_layer = front  panel above the lanes, below the notes
+    // lane_inset shrinks each lane column horizontally, which lets the panel
+    // show through the gaps between rails.
+    int panelLayer = 0;
+    int laneInset = 0;
     int laneGap = 0;
     Rect panelRect{0, 0, 0, 0};  // 0 width/height means "derive from lanes"
     int laneY = 72;

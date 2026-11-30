@@ -441,17 +441,21 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         textured ? (sk.scratchWidth + 7 * sk.laneWidth) : kFieldWidth;
     PlaySession& p = app.play;
 
-    if (textured && sk.panel) {
-        skin::Rect panel = sk.panelRect;
-        if (panel.w <= 0 || panel.h <= 0) panel = skin::Rect{left, 0, fieldWidth, judgeY};
-        skin::draw(app.renderer, sk.panel, panel);
-    } else {
+    skin::Rect panelRect = sk.panelRect;
+    if (panelRect.w <= 0 || panelRect.h <= 0)
+        panelRect = skin::Rect{left, 0, fieldWidth, judgeY};
+
+    if (textured && sk.panel && sk.panelLayer == 0) {
+        skin::draw(app.renderer, sk.panel, panelRect);
+    } else if (!textured) {
         drawRect(app.renderer, left, laneY, fieldWidth, laneH, 12, 15, 24);
     }
 
     for (int slot = 0; slot < 8; slot++) {
-        const int x = textured ? skinLaneX(slot) : (left + laneOffset(slot));
-        const int w = textured ? (skinLaneW(slot) - 2) : laneWidthOf(slot);
+        const int x = (textured ? skinLaneX(slot) : (left + laneOffset(slot))) +
+                      (textured ? sk.laneInset : 0);
+        const int w = (textured ? (skinLaneW(slot) - 2) : laneWidthOf(slot)) -
+                      (textured ? 2 * sk.laneInset : 0);
 
         if (textured && sk.lane[slot]) {
             skin::draw(app.renderer, sk.lane[slot], skin::Rect{x, laneY, w, laneH});
@@ -475,6 +479,9 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
                          static_cast<Uint8>(alpha / 3));
         }
     }
+    // A decorative panel can sit above the rails, under the notes.
+    if (textured && sk.panel && sk.panelLayer == 1) skin::draw(app.renderer, sk.panel, panelRect);
+
     drawRect(app.renderer, left, judgeY, fieldWidth, 4, 255, 90, 120);
 
     for (size_t idx = 0; idx < p.chart.notes.size(); idx++) {

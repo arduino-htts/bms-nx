@@ -98,6 +98,8 @@ def main():
     judge_style = get(cfg, "layout", "judge_style", "iidx")
     ez2_combo_dy = get_int(cfg, "layout", "ez2_combo_dy", 80)
     iidx_combo_gap = get_int(cfg, "layout", "iidx_combo_gap", 0)
+    panel_layer = get(cfg, "layout", "panel_layer", "back")
+    lane_inset = get_int(cfg, "layout", "lane_inset", 0)
     playfield = get(cfg, "layout", "playfield", "center")
 
     field_w = scratch_w + 7 * lane_w
@@ -120,15 +122,20 @@ def main():
     panel = open_png(args.skin / "panel.png")
     if panel:
         panel = panel.resize((field_w, judge_y - lane_y), Image.LANCZOS)
-        canvas.alpha_composite(panel, (left, lane_y))
+        if panel_layer != "front":
+            canvas.alpha_composite(panel, (left, lane_y))
 
     for slot in range(8):
         x = lane_x(slot)
         w = lane_width(slot)
         lane = per_lane(args.skin, "lane", slot)
         if lane:
-            lane = lane.resize((w, lane_h), Image.LANCZOS)
-            canvas.alpha_composite(lane, (x, lane_y))
+            iw = max(1, w - 2 * lane_inset)
+            lane = lane.resize((iw, lane_h), Image.LANCZOS)
+            canvas.alpha_composite(lane, (x + lane_inset, lane_y))
+
+    if panel and panel_layer == "front":
+        canvas.alpha_composite(panel, (left, lane_y))
 
     # Judge line
     d.rectangle([left, judge_y - 2, left + field_w, judge_y + 2], fill=(255, 90, 120, 255))

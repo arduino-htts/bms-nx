@@ -140,6 +140,12 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     out.judgeY = asInt(ini, "layout.judge_y", out.judgeY);
     out.judgeTextY = asInt(ini, "layout.judge_text_y", out.judgeTextY);
     out.comboX = asInt(ini, "layout.combo_x", out.comboX);
+    out.laneInset = asInt(ini, "layout.lane_inset", out.laneInset);
+    {
+        const std::string layer = asString(ini, "layout.panel_layer");
+        if (layer == "front") out.panelLayer = 1;
+        else if (layer == "back") out.panelLayer = 0;
+    }
     out.ez2ComboDy = asInt(ini, "layout.ez2_combo_dy", out.ez2ComboDy);
     out.iidxComboGap = asInt(ini, "layout.iidx_combo_gap", out.iidxComboGap);
     {
