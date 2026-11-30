@@ -32,9 +32,15 @@ constexpr int kWidth = 1280;
 constexpr int kHeight = 720;
 constexpr int kRowHeight = 52;
 constexpr int kLaneCount = bms::kLaneCount;  // 7 keys + scratch
-constexpr int kLaneWidth = 78;
-constexpr int kPlayfieldHeight = 560;
-constexpr int kJudgeLineY = 640;
+// Playfield proportions, from the layout sketch: the whole field is 384 px
+// wide with a 72 px scratch column on the left and 7 key columns of ~44 px.
+constexpr int kFieldWidth = 384;
+constexpr int kScratchWidth = 72;
+constexpr int kKeyWidth = 44;
+constexpr int kFieldMargin = 20;  // distance from the screen edge
+constexpr int kLaneWidth = 44;    // kept for the skin default
+constexpr int kPlayfieldHeight = 550;
+constexpr int kJudgeLineY = 550;
 constexpr double kPixelsPerMs = 0.42;
 
 #ifdef __SWITCH__
@@ -402,47 +408,55 @@ void updatePlay(App& app) {
     }
 }
 
-// One 8 lane field (7 keys + scratch). `laneBase` is 0 for 1P, 8 for 2P.
+// X offset of one lane inside a field: lane 0 is the scratch column.
+int laneOffset(int slot) {
+    if (slot <= 0) return 0;
+    return kScratchWidth + (slot - 1) * kKeyWidth;
+}
+
+int laneWidthOf(int slot) { return (slot <= 0) ? kScratchWidth : kKeyWidth; }
+
+// One 8 lane field (scratch + 7 keys). `laneBase` is 0 for 1P, 8 for 2P.
 void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) {
     const skin::Skin& sk = app.skin;
-    const int laneWidth = sk.loaded ? sk.laneWidth : kLaneWidth;
-    const int laneY = sk.loaded ? sk.laneY : 72;
-    const int laneH = sk.loaded ? sk.laneH : (kJudgeLineY - 72);
-    const int judgeY = sk.loaded ? sk.judgeY : kJudgeLineY;
-    const int fieldWidth = 8 * laneWidth;
+    const bool textured = sk.loaded;
+    const int judgeY = textured ? sk.judgeY : kJudgeLineY;
+    const int laneY = textured ? sk.laneY : 0;
+    const int laneH = textured ? sk.laneH : judgeY;
+    const int fieldWidth = textured ? (8 * sk.laneWidth) : kFieldWidth;
     PlaySession& p = app.play;
 
-    // Panel behind the lanes.
-    if (sk.loaded && sk.panel) {
+    if (textured && sk.panel) {
         skin::Rect panel = sk.panelRect;
-        if (panel.w <= 0 || panel.h <= 0)
-            panel = skin::Rect{left - 6, laneY, fieldWidth + 12, laneH + (judgeY - laneY)};
+        if (panel.w <= 0 || panel.h <= 0) panel = skin::Rect{left, 0, fieldWidth, judgeY};
         skin::draw(app.renderer, sk.panel, panel);
     } else {
-        drawRect(app.renderer, left - 6, laneY, fieldWidth + 12, laneH + (judgeY - laneY), 14, 18, 28);
+        drawRect(app.renderer, left, laneY, fieldWidth, laneH, 12, 15, 24);
     }
 
-    for (int i = 0; i < 8; i++) {
-        const int x = left + i * laneWidth;
-        if (sk.loaded && sk.lane[i]) {
-            skin::draw(app.renderer, sk.lane[i], skin::Rect{x, laneY, laneWidth - 2, laneH});
-        } else if (i == 0) {
-            drawRect(app.renderer, x, laneY, laneWidth - 2, laneH, 24, 22, 44);
-        } else {
-            drawRect(app.renderer, x, laneY, laneWidth - 2, laneH, 18, 22, 34);
-        }
-        if (i > 0) drawRect(app.renderer, x - 1, laneY, 1, laneH, 40, 50, 78, 160);
+    for (int slot = 0; slot < 8; slot++) {
+        const int x = textured ? (left + slot * sk.laneWidth) : (left + laneOffset(slot));
+        const int w = textured ? (sk.laneWidth - 2) : laneWidthOf(slot);
 
-        // Lane beam right after a hit, fading out over ~180 ms.
-        const int lane = laneBase + i;
+        if (textured && sk.lane[slot]) {
+            skin::draw(app.renderer, sk.lane[slot], skin::Rect{x, laneY, w, laneH});
+        } else if (slot == 0) {
+            // Scratch column, slightly lighter so it reads as a separate lane.
+            drawRect(app.renderer, x, laneY, w, laneH, 30, 26, 46);
+        } else {
+            drawRect(app.renderer, x, laneY, w, laneH, 18, 22, 34);
+        }
+        if (slot > 0) drawRect(app.renderer, x - 1, laneY, 1, laneH, 40, 50, 78, 160);
+
+        const int lane = laneBase + slot;
         const double since = nowMs - p.laneHitMs[lane];
         if (since >= 0.0 && since < 180.0) {
             const Uint8 alpha = static_cast<Uint8>(180.0 * (1.0 - since / 180.0));
-            if (sk.loaded && sk.beam)
-                skin::draw(app.renderer, sk.beam, skin::Rect{x, laneY, laneWidth - 2, laneH}, 255,
-                           255, 255, alpha);
+            if (textured && sk.beam)
+                skin::draw(app.renderer, sk.beam, skin::Rect{x, laneY, w, laneH}, 255, 255, 255,
+                           alpha);
             else
-                drawRect(app.renderer, x, laneY, laneWidth - 2, laneH, 90, 170, 255,
+                drawRect(app.renderer, x, laneY, w, laneH, 90, 170, 255,
                          static_cast<Uint8>(alpha / 3));
         }
     }
@@ -457,18 +471,19 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         if (p.judged.size() == p.chart.notes.size() && p.judged[idx]) continue;
 
         const int slot = n.lane - laneBase;
-        const int noteW = laneWidth - 14;
-        const int noteH = 18;
-        const int x = left + slot * laneWidth + (laneWidth - noteW) / 2;
+        const int x = textured ? (left + slot * sk.laneWidth) : (left + laneOffset(slot));
+        const int w = textured ? (sk.laneWidth - 14) : (laneWidthOf(slot) - 6);
+        const int noteH = textured ? 20 : 18;
+        const int nx = x + (laneWidthOf(slot) - w) / 2;
         const int y = judgeY - static_cast<int>(delta * kPixelsPerMs) - noteH / 2;
         if (y < laneY || y > judgeY + 8) continue;
 
-        if (sk.loaded && sk.note[slot]) {
+        if (textured && sk.note[slot]) {
             if (sk.glow)
-                skin::draw(app.renderer, sk.glow,
-                           skin::Rect{x - noteW / 2, y - noteH, noteW * 2, noteH * 3}, 255, 255, 255,
-                           110);
-            skin::draw(app.renderer, sk.note[slot], skin::Rect{x, y, noteW, noteH});
+                skin::draw(app.renderer, sk.glow, skin::Rect{nx - w / 2, y - noteH, w * 2,
+                                                             noteH * 3},
+                           255, 255, 255, 110);
+            skin::draw(app.renderer, sk.note[slot], skin::Rect{nx, y, w, noteH});
         } else {
             Uint8 r = 120, g = 200, b = 255;
             if (slot == 0) {
@@ -480,7 +495,7 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
                 g = 220;
                 b = 255;
             }
-            drawRect(app.renderer, x, y, noteW, noteH, r, g, b);
+            drawRect(app.renderer, nx, y, w, noteH, r, g, b);
         }
     }
 }
@@ -497,7 +512,6 @@ void renderPlay(App& app) {
             break;
         }
 
-    const int laneWidth = app.skin.loaded ? app.skin.laneWidth : kLaneWidth;
     const int judgeY = app.skin.loaded ? app.skin.judgeY : kJudgeLineY;
     const int laneY = app.skin.loaded ? app.skin.laneY : 72;
     const double windowMs = static_cast<double>(judgeY - laneY) / kPixelsPerMs;
@@ -505,17 +519,19 @@ void renderPlay(App& app) {
         font::drawText(app.renderer, 40, 200, 2, "PLAYBACK ERROR", 255, 120, 120);
         font::drawText(app.renderer, 40, 250, 1, p.error, 255, 170, 170);
     } else if (doublePlay) {
-        drawField(app, 8, 0, p.nowMs, windowMs);
-        drawField(app, kWidth / 2 + 8, 8, p.nowMs, windowMs);
+        drawField(app, kFieldMargin, 0, p.nowMs, windowMs);
+        drawField(app, kWidth - kFieldWidth - kFieldMargin, 8, p.nowMs, windowMs);
     } else {
-        int left = (kWidth - 8 * laneWidth) / 2;
+        int left = (kWidth - kFieldWidth) / 2;
         if (app.skin.loaded) left = skin::fieldLeft(app.skin, 0);
-        else if (app.fieldPos == 0) left = 8;
-        else if (app.fieldPos == 2) left = kWidth - 8 * laneWidth - 8;
+        else if (app.fieldPos == 0) left = kFieldMargin;
+        else if (app.fieldPos == 2) left = kWidth - kFieldWidth - kFieldMargin;
         drawField(app, left, 0, p.nowMs, windowMs);
     }
 
-    drawHeader(app, p.chart.title.empty() ? "PLAY" : p.chart.title);
+    drawRect(app.renderer, 0, kJudgeLineY + 8, kWidth, kHeight - kJudgeLineY - 8, 10, 12, 20);
+    font::drawText(app.renderer, 24, kJudgeLineY + 20, 1,
+                   p.chart.title.empty() ? std::string("PLAY") : p.chart.title, 150, 200, 230);
 
     // Judgement feedback
     char combo[32];
@@ -573,13 +589,13 @@ void renderPlay(App& app) {
                   "EX %d   PG %d  GR %d  GD %d  BD %d  PR %d   %s   VOICES %d",
                   p.exScore, p.counts[0], p.counts[1], p.counts[2], p.counts[3], p.counts[4],
                   p.autoplay ? "AUTOPLAY" : "PLAY", audio::activeVoices());
-    font::drawText(app.renderer, 24, 610, 1, hud, 150, 200, 230);
+    font::drawText(app.renderer, 24, kJudgeLineY + 46, 1, hud, 150, 200, 230);
 
     char timebuf[64];
     std::snprintf(timebuf, sizeof timebuf, "%s / %s", bms::formatTime(p.nowMs).c_str(),
                   bms::formatTime(p.chart.lengthMs).c_str());
-    font::drawTextAligned(app.renderer, kWidth - 24, 96, 1, font::Align::Right, timebuf, 120, 160,
-                          200);
+    font::drawTextAligned(app.renderer, kWidth - 24, kJudgeLineY + 20, 1, font::Align::Right,
+                          timebuf, 120, 160, 200);
 
     drawFooter(app, p.autoplay ? "B/PLUS: STOP   MINUS: PLAY MODE" : "B/PLUS: STOP   MINUS: AUTOPLAY");
 }
