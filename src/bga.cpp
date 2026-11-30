@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include "../vendor/pl_mpeg.h"
 #include "../vendor/stb_image.h"
@@ -38,7 +39,33 @@ bool isVideoPath(const std::string& path) {
 }
 
 std::string resolveImage(const bms::Chart& chart, const std::string& declared) {
-    return bms::resolveKeysound(chart, declared);  // same case-insensitive lookup
+    std::string path = bms::resolveKeysound(chart, declared);
+    if (path.empty()) return path;
+    // Codecs from the 2000s (DivX/Xvid, WMV8, VC-1) are out of reach on the
+    // console, so prefer a converted .mpg sitting next to the original: the same
+    // trick as a #WAV line pointing at a file that was transcoded to .ogg.
+    if (isVideoPath(path)) return path;
+    std::string lowered;
+    for (char c : path) lowered += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    auto endsWith = [](const std::string& value, const char* suffix) {
+        const size_t n = std::strlen(suffix);
+        return value.size() > n && value.compare(value.size() - n, n, suffix) == 0;
+    };
+    const bool otherVideo =
+        endsWith(lowered, ".avi") || endsWith(lowered, ".wmv") || endsWith(lowered, ".mp4") ||
+        endsWith(lowered, ".webm") || endsWith(lowered, ".mov") || endsWith(lowered, ".mkv");
+    if (!otherVideo) return path;
+    const size_t dot = path.find_last_of('.');
+    const std::string stem = (dot == std::string::npos) ? path : path.substr(0, dot);
+    for (const char* ext : {".mpg", ".MPG", ".mpeg", ".MPEG"}) {
+        const std::string converted = stem + ext;
+        if (FILE* f = std::fopen(converted.c_str(), "rb")) {
+            std::fclose(f);
+            std::printf("bga: using converted video %s\n", converted.c_str());
+            return converted;
+        }
+    }
+    return path;
 }
 
 // True when the file starts with an MPEG-1 sequence header, i.e. it is a raw
