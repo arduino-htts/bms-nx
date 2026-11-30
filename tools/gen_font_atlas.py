@@ -73,8 +73,14 @@ def main():
     # stair-stepped edges a 1bpp atlas shows once it is scaled up on screen.
     supersample = 4 if bits > 1 else 1
     font = ImageFont.truetype(args.font, size=(cell - 1) * supersample, index=args.face)
+    # Ascender line offset, measured on the 1x font and then scaled, so a glyph
+    # sits at exactly the same height in its cell as it always did.
+    ref = ImageFont.truetype(args.font, size=cell - 1, index=args.face)
+    ref_ascent, _ = ref.getmetrics()
+    baseline1 = min(ref_ascent, cell - 1)
     ascent, descent = font.getmetrics()
-    baseline = min(ascent, cell - 1)
+    baseline = min(ascent, (cell - 1) * supersample)
+    draw_offset = baseline1 * supersample - ascent
 
     glyphs = []
     for cp in codepoints():
@@ -96,14 +102,14 @@ def main():
         for slot, cp in enumerate(glyphs):
             x = (slot % columns) * cell * supersample
             y = (slot // columns) * cell * supersample
-            big_draw.text((x, y - (ascent - baseline)), chr(cp), font=font, fill=255)
+            big_draw.text((x, y + draw_offset), chr(cp), font=font, fill=255)
         atlas = big.resize((columns * cell, rows * cell), Image.LANCZOS)
         draw = ImageDraw.Draw(atlas)
     else:
         for slot, cp in enumerate(glyphs):
             x = (slot % columns) * cell
             y = (slot // columns) * cell
-            draw.text((x, y - (ascent - baseline)), chr(cp), font=font, fill=1)
+            draw.text((x, y + draw_offset), chr(cp), font=font, fill=1)
 
     out = pathlib.Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
