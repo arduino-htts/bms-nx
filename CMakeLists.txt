@@ -39,5 +39,6 @@ else()
         VERSION "${PROJECT_VERSION}")
     nx_create_nro(bms-nx
         NACP bms-nx.nacp
-        ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")
+        ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg"
+        ROMFS "${CMAKE_CURRENT_SOURCE_DIR}/romfs")
 endif()

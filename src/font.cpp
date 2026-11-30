@@ -1,113 +1,22 @@
-#include "font.h"
+﻿#include "font.h"
 
 #include <SDL2/SDL.h>
-#include <cctype>
-#include <cstdint>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+#include "font_index.inc"
 
 namespace font {
 namespace {
 
-struct Glyph {
-    char ch;
-    uint8_t col[kGlyphWidth];
-};
+SDL_Texture* g_atlas = nullptr;
+bool g_ready = false;
 
-// 5x7 ASCII subset: digits, A-Z and a little punctuation. Bit 0 is the top row.
-const Glyph kGlyphs[] = {
-    {' ', {0x00, 0x00, 0x00, 0x00, 0x00}},
-    {'0', {0x3E, 0x51, 0x49, 0x45, 0x3E}},
-    {'1', {0x00, 0x42, 0x7F, 0x40, 0x00}},
-    {'2', {0x42, 0x61, 0x51, 0x49, 0x46}},
-    {'3', {0x21, 0x41, 0x45, 0x4B, 0x31}},
-    {'4', {0x18, 0x14, 0x12, 0x7F, 0x10}},
-    {'5', {0x27, 0x45, 0x45, 0x45, 0x39}},
-    {'6', {0x3C, 0x4A, 0x49, 0x49, 0x30}},
-    {'7', {0x01, 0x71, 0x09, 0x05, 0x03}},
-    {'8', {0x36, 0x49, 0x49, 0x49, 0x36}},
-    {'9', {0x06, 0x49, 0x49, 0x29, 0x1E}},
-    {'A', {0x7E, 0x11, 0x11, 0x11, 0x7E}},
-    {'B', {0x7F, 0x49, 0x49, 0x49, 0x36}},
-    {'C', {0x3E, 0x41, 0x41, 0x41, 0x22}},
-    {'D', {0x7F, 0x41, 0x41, 0x22, 0x1C}},
-    {'E', {0x7F, 0x49, 0x49, 0x49, 0x41}},
-    {'F', {0x7F, 0x09, 0x09, 0x09, 0x01}},
-    {'G', {0x3E, 0x41, 0x49, 0x49, 0x7A}},
-    {'H', {0x7F, 0x08, 0x08, 0x08, 0x7F}},
-    {'I', {0x00, 0x41, 0x7F, 0x41, 0x00}},
-    {'J', {0x20, 0x40, 0x41, 0x3F, 0x01}},
-    {'K', {0x7F, 0x08, 0x14, 0x22, 0x41}},
-    {'L', {0x7F, 0x40, 0x40, 0x40, 0x40}},
-    {'M', {0x7F, 0x02, 0x0C, 0x02, 0x7F}},
-    {'N', {0x7F, 0x04, 0x08, 0x10, 0x7F}},
-    {'O', {0x3E, 0x41, 0x41, 0x41, 0x3E}},
-    {'P', {0x7F, 0x09, 0x09, 0x09, 0x06}},
-    {'Q', {0x3E, 0x41, 0x51, 0x21, 0x5E}},
-    {'R', {0x7F, 0x09, 0x19, 0x29, 0x46}},
-    {'S', {0x46, 0x49, 0x49, 0x49, 0x31}},
-    {'T', {0x01, 0x01, 0x7F, 0x01, 0x01}},
-    {'U', {0x3F, 0x40, 0x40, 0x40, 0x3F}},
-    {'V', {0x1F, 0x20, 0x40, 0x20, 0x1F}},
-    {'W', {0x3F, 0x40, 0x38, 0x40, 0x3F}},
-    {'X', {0x63, 0x14, 0x08, 0x14, 0x63}},
-    {'Y', {0x07, 0x08, 0x70, 0x08, 0x07}},
-    {'Z', {0x61, 0x51, 0x49, 0x45, 0x43}},
-    {'-', {0x08, 0x08, 0x08, 0x08, 0x08}},
-    {'.', {0x00, 0x00, 0x60, 0x00, 0x00}},
-    {':', {0x00, 0x36, 0x36, 0x00, 0x00}},
-    {'/', {0x20, 0x10, 0x08, 0x04, 0x02}},
-    {'?', {0x02, 0x01, 0x51, 0x09, 0x06}},
-    {'!', {0x00, 0x00, 0x5F, 0x00, 0x00}},
-    {'+', {0x08, 0x08, 0x3E, 0x08, 0x08}},
-    {'(', {0x00, 0x1C, 0x22, 0x41, 0x00}},
-    {')', {0x00, 0x41, 0x22, 0x1C, 0x00}},
-    {'\'', {0x00, 0x05, 0x03, 0x00, 0x00}},
-    {',', {0x00, 0x50, 0x30, 0x00, 0x00}},
-    {'[', {0x00, 0x7F, 0x41, 0x41, 0x00}},
-    {']', {0x00, 0x41, 0x41, 0x7F, 0x00}},
-    {'~', {0x08, 0x04, 0x08, 0x10, 0x08}},
-};
-
-// Non-ASCII characters that turn up constantly in BMS titles. Anything else
-// outside ASCII still renders as '?', because a 5x7 cell cannot hold CJK.
-struct Symbol {
-    uint32_t cp;
-    uint8_t col[kGlyphWidth];
-};
-
-const Symbol kSymbols[] = {
-    {0x2605, {0x20, 0x14, 0x2F, 0x14, 0x20}},  // ★
-    {0x2606, {0x20, 0x14, 0x2F, 0x14, 0x20}},  // ☆ (same shape, outline omitted)
-    {0x266A, {0x40, 0x20, 0x30, 0x1F, 0x01}},  // ♪
-    {0x266B, {0x60, 0x30, 0x30, 0x1F, 0x01}},  // ♫
-    {0x2665, {0x06, 0x0F, 0x1E, 0x0F, 0x06}},  // ♥
-    {0x2661, {0x06, 0x0F, 0x1E, 0x0F, 0x06}},  // ♡
-    {0x30FB, {0x00, 0x00, 0x08, 0x00, 0x00}},  // ・
-    {0x00B7, {0x00, 0x00, 0x08, 0x00, 0x00}},  // ·
-    {0x301C, {0x04, 0x04, 0x08, 0x08, 0x10}},  // 〜
-    {0xFF5E, {0x04, 0x04, 0x08, 0x08, 0x10}},  // ～
-    {0x2192, {0x04, 0x04, 0x05, 0x0E, 0x04}},  // →
-    {0x2190, {0x04, 0x0E, 0x05, 0x04, 0x04}},  // ←
-    {0x00D7, {0x22, 0x14, 0x08, 0x14, 0x22}},  // ×
-    {0x00F7, {0x2A, 0x2A, 0x2A, 0x2A, 0x2A}},  // ÷
-    {0x2026, {0x00, 0x40, 0x40, 0x40, 0x00}},  // …
-    {0x3000, {0x00, 0x00, 0x00, 0x00, 0x00}},  // ideographic space
-};
-
-const uint8_t* asciiGlyph(char c) {
-    char up = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    for (const Glyph& g : kGlyphs)
-        if (g.ch == up) return g.col;
-    for (const Glyph& g : kGlyphs)
-        if (g.ch == '?') return g.col;
-    return kGlyphs[0].col;
-}
-
-const uint8_t* glyphForCodepoint(uint32_t cp) {
-    if (cp < 0x80) return asciiGlyph(static_cast<char>(cp));
-    for (const Symbol& s : kSymbols)
-        if (s.cp == cp) return s.col;
-    return asciiGlyph('?');
-}
+constexpr int kCell = kFontCell;
+constexpr int kCols = kFontColumns;
 
 // Decodes one UTF-8 code point, advancing `i`. Invalid bytes yield U+FFFD.
 uint32_t nextCodepoint(const std::string& s, size_t& i) {
@@ -147,27 +56,131 @@ uint32_t nextCodepoint(const std::string& s, size_t& i) {
     return cp;
 }
 
+// Binary search in the generated index: (codepoint << 16) | slot.
+int findSlot(uint32_t cp) {
+    const uint32_t key = cp << 16;
+    int lo = 0;
+    int hi = kFontGlyphCount - 1;
+    while (lo <= hi) {
+        const int mid = (lo + hi) / 2;
+        const uint32_t entry = kFontIndex[mid];
+        const uint32_t entryKey = entry & 0xFFFF0000u;
+        if (entryKey == key) return static_cast<int>(entry & 0xFFFFu);
+        if (entryKey < key) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    return -1;
+}
+
+void glyphRect(int slot, SDL_Rect& src) {
+    src.x = (slot % kCols) * kCell;
+    src.y = (slot / kCols) * kCell;
+    src.w = kCell;
+    src.h = kCell;
+}
+
+// Last-resort box so missing glyphs are visible as a placeholder, not a gap.
+void drawPlaceholder(SDL_Renderer* r, int x, int y, int scale, unsigned char rr, unsigned char gg,
+                     unsigned char bb, unsigned char aa) {
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(r, rr, gg, bb, aa);
+    const int size = kCell * scale;
+    const int inset = scale;
+    SDL_Rect hollow{x + inset, y + inset, size - 2 * inset, size - 2 * inset};
+    if (hollow.w <= 0 || hollow.h <= 0) return;
+    SDL_RenderDrawRect(r, &hollow);
+}
+
 }  // namespace
+
+bool init(SDL_Renderer* renderer) {
+    static const char* kPaths[] = {"romfs:/font16.bin", "romfs/font16.bin", "./romfs/font16.bin"};
+    FILE* f = nullptr;
+    for (const char* path : kPaths) {
+        f = std::fopen(path, "rb");
+        if (f) break;
+    }
+    if (!f) {
+        std::printf("font: atlas not found, falling back to placeholders\n");
+        return false;
+    }
+    std::vector<unsigned char> bits(static_cast<size_t>(kFontAtlasBytes));
+    const size_t read = std::fread(bits.data(), 1, bits.size(), f);
+    std::fclose(f);
+    if (read != bits.size()) {
+        std::printf("font: short read (%zu of %d)\n", read, kFontAtlasBytes);
+        return false;
+    }
+
+    const int width = kCols * kCell;
+    const int height = kFontRows * kCell;
+    g_atlas = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, width,
+                                height);
+    if (!g_atlas) {
+        std::printf("font: SDL_CreateTexture failed: %s\n", SDL_GetError());
+        return false;
+    }
+    SDL_SetTextureBlendMode(g_atlas, SDL_BLENDMODE_BLEND);
+
+    // Upload in bands so the temporary buffer stays ~1 MB instead of the whole
+    // 43 MB texture. The atlas itself lives in VRAM.
+    constexpr int kBand = 128;
+    const size_t stride = static_cast<size_t>((width + 7) / 8);
+    std::vector<uint32_t> band(static_cast<size_t>(width) * kBand);
+    for (int y0 = 0; y0 < height; y0 += kBand) {
+        const int rows = std::min(kBand, height - y0);
+        for (int y = 0; y < rows; y++) {
+            const unsigned char* row = bits.data() + static_cast<size_t>(y0 + y) * stride;
+            uint32_t* dst = band.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
+            for (int x = 0; x < width; x++) {
+                const unsigned char byte = row[static_cast<size_t>(x) / 8];
+                const bool on = ((byte >> (7 - (x % 8))) & 1u) != 0;
+                dst[x] = on ? 0xFFFFFFFFu : 0x00000000u;
+            }
+        }
+        SDL_Rect area{0, y0, width, rows};
+        SDL_UpdateTexture(g_atlas, &area, band.data(), width * static_cast<int>(sizeof(uint32_t)));
+    }
+    g_ready = true;
+    std::printf("font: atlas %dx%d, %d glyphs\n", width, height, kFontGlyphCount);
+    return true;
+}
+
+void drawTextAligned(SDL_Renderer* r, int x, int y, int scale, Align align, const std::string& text,
+                     unsigned char rr, unsigned char gg, unsigned char bb, unsigned char aa) {
+    if (align == Align::Center) x -= textWidth(text, scale) / 2;
+    else if (align == Align::Right) x -= textWidth(text, scale);
+    drawText(r, x, y, scale, text, rr, gg, bb, aa);
+}
 
 void drawText(SDL_Renderer* r, int x, int y, int scale, const std::string& text,
               unsigned char rr, unsigned char gg, unsigned char bb, unsigned char aa) {
     if (!r || scale <= 0) return;
-    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(r, rr, gg, bb, aa);
+    const int advance = kCell * scale;
     int cx = x;
     size_t i = 0;
     while (i < text.size()) {
-        const uint8_t* cols = glyphForCodepoint(nextCodepoint(text, i));
-        for (int col = 0; col < kGlyphWidth; col++) {
-            const uint8_t bits = cols[col];
-            for (int row = 0; row < kGlyphHeight; row++) {
-                if (bits & (1u << row)) {
-                    SDL_Rect px{cx + col * scale, y + row * scale, scale, scale};
-                    SDL_RenderFillRect(r, &px);
-                }
+        const uint32_t cp = nextCodepoint(text, i);
+        if (cp == '\n') {
+            cx = x;
+            y += advance;
+            continue;
+        }
+        bool drawn = false;
+        if (g_ready) {
+            const int slot = findSlot(cp);
+            if (slot >= 0) {
+                SDL_Rect src{};
+                glyphRect(slot, src);
+                SDL_Rect dst{cx, y, advance, advance};
+                SDL_SetTextureColorMod(g_atlas, rr, gg, bb);
+                SDL_SetTextureAlphaMod(g_atlas, aa);
+                SDL_RenderCopy(r, g_atlas, &src, &dst);
+                drawn = true;
             }
         }
-        cx += (kGlyphWidth + kSpacing) * scale;
+        if (!drawn) drawPlaceholder(r, cx, y, scale, rr, gg, bb, aa);
+        cx += advance;
     }
 }
 
@@ -179,7 +192,11 @@ int textWidth(const std::string& text, int scale) {
         nextCodepoint(text, i);
         count++;
     }
-    return count * (kGlyphWidth + kSpacing) * scale - kSpacing * scale;
+    return count * kCell * scale;
 }
 
+int lineHeight() { return kCell; }
+
 }  // namespace font
+
+

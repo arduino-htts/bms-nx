@@ -18,7 +18,7 @@ namespace {
 
 constexpr int kWidth = 1280;
 constexpr int kHeight = 720;
-constexpr int kRowHeight = 40;
+constexpr int kRowHeight = 52;
 
 #ifdef __SWITCH__
 const char* kChartsRoot = "sdmc:/switch/bms-nx/BMS";
@@ -52,12 +52,12 @@ void drawRect(SDL_Renderer* r, int x, int y, int w, int h, Uint8 cr, Uint8 cg, U
 
 void drawHeader(App& app, const std::string& title) {
     drawRect(app.renderer, 0, 0, kWidth, 72, 16, 20, 32);
-    font::drawText(app.renderer, 24, 24, 4, title, 120, 220, 255);
+    font::drawText(app.renderer, 24, 20, 2, title, 120, 220, 255);
 }
 
 void drawFooter(App& app, const std::string& hint) {
     drawRect(app.renderer, 0, kHeight - 48, kWidth, 48, 16, 20, 32);
-    font::drawText(app.renderer, 24, kHeight - 34, 2, hint, 150, 160, 190);
+    font::drawText(app.renderer, 24, kHeight - 30, 1, hint, 150, 160, 190);
 }
 
 void openChart(App& app) {
@@ -83,8 +83,8 @@ void renderList(App& app) {
     if (app.cursor >= app.scroll + visible) app.scroll = app.cursor - visible + 1;
 
     if (app.entries.empty()) {
-        font::drawText(app.renderer, 40, 140, 3, "NO CHARTS FOUND", 255, 120, 120);
-        font::drawText(app.renderer, 40, 200, 2, std::string("PUT .BMS FILES IN: ") + kChartsRoot,
+        font::drawText(app.renderer, 40, 130, 2, "NO CHARTS FOUND", 255, 120, 120);
+        font::drawText(app.renderer, 40, 190, 1, std::string("PUT .BMS FILES IN: ") + kChartsRoot,
                        170, 180, 210);
     }
 
@@ -92,22 +92,22 @@ void renderList(App& app) {
         int index = app.scroll + i;
         if (index >= static_cast<int>(app.entries.size())) break;
         const bms::Entry& e = app.entries[static_cast<size_t>(index)];
-        int y = 84 + i * kRowHeight;
+        int y = 90 + i * kRowHeight;
         bool selected = (index == app.cursor);
         if (selected) drawRect(app.renderer, 8, y - 4, kWidth - 16, kRowHeight - 4, 40, 70, 120, 220);
 
         char number[16];
         std::snprintf(number, sizeof number, "%03d", index + 1);
-        font::drawText(app.renderer, 24, y + 6, 2, number, 120, 140, 180);
-        font::drawText(app.renderer, 110, y + 2, 3, e.title, 235, 240, 255);
+        font::drawText(app.renderer, 16, y + 4, 1, number, 120, 140, 180);
+        font::drawText(app.renderer, 96, y + 2, 2, e.title, 235, 240, 255);
         if (!e.artist.empty())
-            font::drawText(app.renderer, 110, y + 24, 2, e.artist, 150, 170, 200);
+            font::drawText(app.renderer, 96, y + 34, 1, e.artist, 150, 170, 200);
     }
 
     char counter[64];
     std::snprintf(counter, sizeof counter, "%d CHARTS", static_cast<int>(app.entries.size()));
-    font::drawText(app.renderer, kWidth - font::textWidth(counter, 2) - 24, 28, 2, counter, 150, 200,
-                   230);
+    font::drawText(app.renderer, kWidth - font::textWidth(counter, 1) - 24, 36, 1, counter, 150,
+                   200, 230);
 
     char hint[96];
     std::snprintf(hint, sizeof hint, "UP/DOWN: MOVE   A: OPEN   PLUS: QUIT   BTN:%d",
@@ -120,24 +120,24 @@ void renderInfo(App& app) {
     SDL_RenderClear(app.renderer);
     drawHeader(app, "CHART INFO");
 
-    int y = 96;
+    int y = 100;
     const bms::Entry& e = app.entries[static_cast<size_t>(app.cursor)];
 
     auto line = [&](const std::string& label, const std::string& value, int size = 2) {
-        font::drawText(app.renderer, 40, y, 2, label, 130, 150, 190);
-        font::drawText(app.renderer, 320, y, size, value, 235, 240, 255);
-        y += 34;
+        font::drawText(app.renderer, 40, y + 8, 1, label, 130, 150, 190);
+        font::drawText(app.renderer, 300, y, size, value, 235, 240, 255);
+        y += 40;
     };
 
-    line("TITLE", e.title, 3);
+    line("TITLE", e.title, 2);
     line("ARTIST", e.artist.empty() ? std::string("-") : e.artist);
     line("FILE", e.path);
 
     if (!app.infoError.empty()) {
         y += 12;
-        font::drawText(app.renderer, 40, y, 3, "ERROR:", 255, 120, 120);
+        font::drawText(app.renderer, 40, y, 2, "ERROR:", 255, 120, 120);
         y += 40;
-        font::drawText(app.renderer, 40, y, 2, app.infoError, 255, 160, 160);
+        font::drawText(app.renderer, 40, y, 1, app.infoError, 255, 160, 160);
     } else {
         char buf[128];
         std::snprintf(buf, sizeof buf, "%d", app.chart.scoredNoteCount);
@@ -152,7 +152,7 @@ void renderInfo(App& app) {
         line("KEYSOUNDS", buf);
 
         y += 16;
-        font::drawText(app.renderer, 40, y, 2, "MILESTONE 2 ADDS THE PLAYFIELD AND AUDIO.",
+        font::drawText(app.renderer, 40, y, 1, "MILESTONE 2 ADDS THE PLAYFIELD AND AUDIO.",
                        150, 180, 210);
     }
 
@@ -232,6 +232,7 @@ bool init(App& app, const std::string& root) {
         std::printf("SDL_CreateRenderer failed: %s\n", SDL_GetError());
         return false;
     }
+    font::init(app.renderer);
     for (int i = 0; i < SDL_NumJoysticks(); i++) {
         if (SDL_IsGameController(i)) {
             app.pad = SDL_GameControllerOpen(i);

@@ -105,3 +105,19 @@ void SDL_RenderPresent(SDL_Renderer* r);
 int SDL_PollEvent(SDL_Event* e);
 void SDL_Delay(Uint32 ms);
 int SDL_SetHint(const char* name, const char* value);
+struct SDL_Texture;
+
+enum {
+    SDL_PIXELFORMAT_ARGB8888 = 0x16362004,
+    SDL_TEXTUREACCESS_STATIC = 0,
+    SDL_TEXTUREACCESS_STREAMING = 1,
+};
+
+SDL_Texture* SDL_CreateTexture(SDL_Renderer* r, Uint32 format, int access, int w, int h);
+void SDL_DestroyTexture(SDL_Texture* t);
+int SDL_UpdateTexture(SDL_Texture* t, const SDL_Rect* rect, const void* pixels, int pitch);
+int SDL_SetTextureBlendMode(SDL_Texture* t, int mode);
+int SDL_SetTextureColorMod(SDL_Texture* t, Uint8 rr, Uint8 gg, Uint8 bb);
+int SDL_SetTextureAlphaMod(SDL_Texture* t, Uint8 aa);
+int SDL_RenderCopy(SDL_Renderer* r, SDL_Texture* t, const SDL_Rect* src, const SDL_Rect* dst);
+int SDL_RenderDrawRect(SDL_Renderer* r, const SDL_Rect* rect);
