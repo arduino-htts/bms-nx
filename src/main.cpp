@@ -146,6 +146,7 @@ struct App {
     int speedIdx = 2;    // 1.0 .. 3.0
     int randomMode = 0;  // 0 off, 1 mirror, 2 random
     int gaugeMode = 0;   // 0 normal, 1 easy, 2 hard
+    bool fadeOn = false; // hide notes just above the judge line
     int lastButton = -1;
 
     Screen screen = Screen::List;
@@ -1054,7 +1055,7 @@ void pressLane(App& app, int lane) {
         const int wavId = p.laneLastWav[lane];
         if (wavId > 0 && static_cast<size_t>(wavId) < p.sounds.size()) {
             const wav::Sample& sample = p.sounds[static_cast<size_t>(wavId)];
-            if (sample.frames > 0) audio::trigger(&sample, 1.0f, false);
+            if (sample.frames > 0) audio::trigger(&sample, 1.0f, false, wavId);
         }
         return;
     }
@@ -1069,7 +1070,7 @@ void pressLane(App& app, int lane) {
         const bms::Note& n = p.chart.notes[index];
         if (n.wav > 0 && static_cast<size_t>(n.wav) < p.sounds.size()) {
             const wav::Sample& sample = p.sounds[static_cast<size_t>(n.wav)];
-            if (sample.frames > 0) audio::trigger(&sample, 1.0f, false);
+            if (sample.frames > 0) audio::trigger(&sample, 1.0f, false, n.wav);
             p.laneLastWav[lane] = n.wav;
         }
     }
@@ -1316,6 +1317,18 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
                          static_cast<Uint8>(alpha / 2));
         }
     }
+    // FADE: a mask that hides notes as they reach the judge line. It sits above
+    // the notes but below the judgement text and the hit effects, and its bottom
+    // edge stops at the judge line so the line stays visible.
+    if (app.fadeOn && textured && sk.fadeTex) {
+        int tw = 0, th = 0;
+        SDL_QueryTexture(sk.fadeTex, nullptr, nullptr, &tw, &th);
+        if (th > 0) {
+            skin::draw(app.renderer, sk.fadeTex,
+                       skin::Rect{left + railOffset, judgeY - th, railWidth, th});
+        }
+    }
+
     // A decorative panel can sit above the rails, under the notes.
     if (textured && sk.panel && sk.panelLayer == 1) skin::draw(app.renderer, sk.panel, panelRect);
 
@@ -1812,6 +1825,8 @@ void handlePadButton(App& app, Uint8 button) {
         } else if (button == g_menu.keyConfig) {
             // Y toggles the assist line (GUIDE) here.
             app.assistLine = !app.assistLine;
+        } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
+            app.fadeOn = !app.fadeOn;
         } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
             app.randomMode = (app.randomMode + 1) % 4;
         } else if (button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
@@ -1895,7 +1910,7 @@ bool init(App& app, const std::string& root) {
         // on the first run: otherwise a fixed asset (say a transparent explosion
         // sheet) never reaches an SD card that already has the old copy.
         const std::string target = "sdmc:/switch/bms-nx/skins/default/";
-        const char* kSkinVersion = "12";
+        const char* kSkinVersion = "13";
         bool needsCopy = false;
         if (FILE* probe = std::fopen((target + "skin.ini").c_str(), "rb")) {
             std::fclose(probe);

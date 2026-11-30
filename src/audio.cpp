@@ -18,6 +18,7 @@ struct Voice {
     float gain = 1.0f;
     bool active = false;
     bool background = false;  // long BGM sample: must not be stolen by a drum hit
+    int tag = -1;             // #WAV id, so a retrigger can cut the previous one
 };
 
 SDL_AudioDeviceID g_device = 0;
@@ -29,24 +30,28 @@ std::atomic<int> g_active{0};
 std::atomic<int> g_dropped{0};
 int16_t g_mixBuffer[8192 * 2];
 
-void startLocked(const wav::Sample* sample, float gain, bool background) {
+void startLocked(const wav::Sample* sample, float gain, bool background, int tag) {
     if (!sample || sample->frames <= 0) return;
 
-    // Retriggering the same key sound cuts its previous instance, which is what
-    // players expect from a long key sound: mashing one key must not stack it.
-    for (int i = 0; i < kMaxVoices; i++) {
-        Voice& v = g_voices[i];
-        if (v.active && v.sample == sample) {
-            v.pos = 0;
-            v.gain = gain;
-            v.background = background;
-            return;
+    // Retriggering the same key sound (#WAV id) cuts its previous instance, which
+    // is what players expect from a long key sound: mashing one key must not
+    // stack it. BGM passes -1 and is therefore left alone.
+    if (tag >= 0) {
+        for (int i = 0; i < kMaxVoices; i++) {
+            Voice& v = g_voices[i];
+            if (v.active && v.tag == tag) {
+                v.sample = sample;
+                v.pos = 0;
+                v.gain = gain;
+                v.background = background;
+                return;
+            }
         }
     }
 
     for (int i = 0; i < kMaxVoices; i++) {
         if (!g_voices[i].active) {
-            g_voices[i] = Voice{sample, 0, gain, true, background};
+            g_voices[i] = Voice{sample, 0, gain, true, background, tag};
             return;
         }
     }
@@ -72,7 +77,7 @@ void startLocked(const wav::Sample* sample, float gain, bool background) {
     }
     const int steal = (bestNote >= 0) ? bestNote : bestAny;
     if (steal < 0) return;
-    g_voices[steal] = Voice{sample, 0, gain, true, background};
+    g_voices[steal] = Voice{sample, 0, gain, true, background, tag};
     g_dropped.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -148,10 +153,10 @@ double positionMs() {
     return static_cast<double>(frames) * 1000.0 / static_cast<double>(wav::kSampleRate);
 }
 
-void trigger(const wav::Sample* sample, float gain, bool background) {
+void trigger(const wav::Sample* sample, float gain, bool background, int tag) {
     if (g_device == 0) return;
     std::lock_guard<std::mutex> lock(g_mutex);
-    startLocked(sample, gain, background);
+    startLocked(sample, gain, background, tag);
 }
 
 void setMasterVolume(float v) {

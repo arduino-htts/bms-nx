@@ -22,7 +22,9 @@ double positionMs();
 // them.
 // `background` marks long BGM samples, which are protected from being
 // stolen by short note keysounds.
-void trigger(const wav::Sample* sample, float gain = 1.0f, bool background = false);
+// `tag` identifies the key sound (the #WAV id). A trigger reusing a tag that is
+// still playing cuts that instance first; -1 disables the behaviour.
+void trigger(const wav::Sample* sample, float gain = 1.0f, bool background = false, int tag = -1);
 
 void setMasterVolume(float v);
 void stopAll();

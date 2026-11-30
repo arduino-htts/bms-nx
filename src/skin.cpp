@@ -317,6 +317,14 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
         }
     }
     if (!out.resultBg) out.resultBg = out.menuBg;
+    out.fadeTex = loadNamed("textures.fade");
+    if (!out.fadeTex) {
+        const std::string guess = dir + "/fade.png";
+        if (FILE* f = std::fopen(guess.c_str(), "rb")) {
+            std::fclose(f);
+            out.fadeTex = loadTexture(renderer, guess);
+        }
+    }
     out.glow = loadNamed("textures.note_glow");
     out.explosion = loadNamed("textures.explosion");
     out.judge = loadNamed("textures.judge");
@@ -425,6 +433,7 @@ void unload(Skin& s) {
     };
     drop(s.panel);
     drop(s.judgeLine);
+    drop(s.fadeTex);
     drop(s.menuBg);
     drop(s.defBg);
     drop(s.selectSong);

@@ -77,6 +77,7 @@ struct Skin {
     // Textures (nullptr = not provided)
     SDL_Texture* panel = nullptr;
     SDL_Texture* judgeLine = nullptr;  // drawn along the judgement position
+    SDL_Texture* fadeTex = nullptr;    // note mask just above the judge line
     // Menu artwork: one shared background, plus a dedicated result background.
     SDL_Texture* menuBg = nullptr;
     SDL_Texture* defBg = nullptr;  // static backdrop for the menus
