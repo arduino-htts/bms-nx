@@ -104,3 +104,4 @@ int SDL_RenderFillRect(SDL_Renderer* r, const SDL_Rect* rect);
 void SDL_RenderPresent(SDL_Renderer* r);
 int SDL_PollEvent(SDL_Event* e);
 void SDL_Delay(Uint32 ms);
+int SDL_SetHint(const char* name, const char* value);

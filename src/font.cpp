@@ -62,26 +62,89 @@ const Glyph kGlyphs[] = {
     {')', {0x00, 0x41, 0x22, 0x1C, 0x00}},
     {'\'', {0x00, 0x05, 0x03, 0x00, 0x00}},
     {',', {0x00, 0x50, 0x30, 0x00, 0x00}},
+    {'[', {0x00, 0x7F, 0x41, 0x41, 0x00}},
+    {']', {0x00, 0x41, 0x41, 0x7F, 0x00}},
+    {'~', {0x08, 0x04, 0x08, 0x10, 0x08}},
 };
 
-char normalize(char c) {
-    unsigned char u = static_cast<unsigned char>(c);
-    if (u >= 0x80) return '?';
-    char up = static_cast<char>(std::toupper(u));
-    for (const Glyph& g : kGlyphs)
-        if (g.ch == up) return up;
-    for (const Glyph& g : kGlyphs)
-        if (g.ch == c) return c;
-    return '?';
-}
+// Non-ASCII characters that turn up constantly in BMS titles. Anything else
+// outside ASCII still renders as '?', because a 5x7 cell cannot hold CJK.
+struct Symbol {
+    uint32_t cp;
+    uint8_t col[kGlyphWidth];
+};
 
-const uint8_t* glyphFor(char c) {
-    char n = normalize(c);
+const Symbol kSymbols[] = {
+    {0x2605, {0x20, 0x14, 0x2F, 0x14, 0x20}},  // ★
+    {0x2606, {0x20, 0x14, 0x2F, 0x14, 0x20}},  // ☆ (same shape, outline omitted)
+    {0x266A, {0x40, 0x20, 0x30, 0x1F, 0x01}},  // ♪
+    {0x266B, {0x60, 0x30, 0x30, 0x1F, 0x01}},  // ♫
+    {0x2665, {0x06, 0x0F, 0x1E, 0x0F, 0x06}},  // ♥
+    {0x2661, {0x06, 0x0F, 0x1E, 0x0F, 0x06}},  // ♡
+    {0x30FB, {0x00, 0x00, 0x08, 0x00, 0x00}},  // ・
+    {0x00B7, {0x00, 0x00, 0x08, 0x00, 0x00}},  // ·
+    {0x301C, {0x04, 0x04, 0x08, 0x08, 0x10}},  // 〜
+    {0xFF5E, {0x04, 0x04, 0x08, 0x08, 0x10}},  // ～
+    {0x2192, {0x04, 0x04, 0x05, 0x0E, 0x04}},  // →
+    {0x2190, {0x04, 0x0E, 0x05, 0x04, 0x04}},  // ←
+    {0x00D7, {0x22, 0x14, 0x08, 0x14, 0x22}},  // ×
+    {0x00F7, {0x2A, 0x2A, 0x2A, 0x2A, 0x2A}},  // ÷
+    {0x2026, {0x00, 0x40, 0x40, 0x40, 0x00}},  // …
+    {0x3000, {0x00, 0x00, 0x00, 0x00, 0x00}},  // ideographic space
+};
+
+const uint8_t* asciiGlyph(char c) {
+    char up = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     for (const Glyph& g : kGlyphs)
-        if (g.ch == n) return g.col;
+        if (g.ch == up) return g.col;
     for (const Glyph& g : kGlyphs)
         if (g.ch == '?') return g.col;
     return kGlyphs[0].col;
+}
+
+const uint8_t* glyphForCodepoint(uint32_t cp) {
+    if (cp < 0x80) return asciiGlyph(static_cast<char>(cp));
+    for (const Symbol& s : kSymbols)
+        if (s.cp == cp) return s.col;
+    return asciiGlyph('?');
+}
+
+// Decodes one UTF-8 code point, advancing `i`. Invalid bytes yield U+FFFD.
+uint32_t nextCodepoint(const std::string& s, size_t& i) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c < 0x80) {
+        i += 1;
+        return c;
+    }
+    int len = 0;
+    uint32_t cp = 0;
+    if ((c & 0xE0) == 0xC0) {
+        len = 2;
+        cp = c & 0x1Fu;
+    } else if ((c & 0xF0) == 0xE0) {
+        len = 3;
+        cp = c & 0x0Fu;
+    } else if ((c & 0xF8) == 0xF0) {
+        len = 4;
+        cp = c & 0x07u;
+    } else {
+        i += 1;
+        return 0xFFFD;
+    }
+    if (i + static_cast<size_t>(len) > s.size()) {
+        i += 1;
+        return 0xFFFD;
+    }
+    for (int k = 1; k < len; k++) {
+        const unsigned char cc = static_cast<unsigned char>(s[i + static_cast<size_t>(k)]);
+        if ((cc & 0xC0) != 0x80) {
+            i += 1;
+            return 0xFFFD;
+        }
+        cp = (cp << 6) | (cc & 0x3Fu);
+    }
+    i += static_cast<size_t>(len);
+    return cp;
 }
 
 }  // namespace
@@ -92,10 +155,11 @@ void drawText(SDL_Renderer* r, int x, int y, int scale, const std::string& text,
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(r, rr, gg, bb, aa);
     int cx = x;
-    for (char c : text) {
-        const uint8_t* cols = glyphFor(c);
+    size_t i = 0;
+    while (i < text.size()) {
+        const uint8_t* cols = glyphForCodepoint(nextCodepoint(text, i));
         for (int col = 0; col < kGlyphWidth; col++) {
-            uint8_t bits = cols[col];
+            const uint8_t bits = cols[col];
             for (int row = 0; row < kGlyphHeight; row++) {
                 if (bits & (1u << row)) {
                     SDL_Rect px{cx + col * scale, y + row * scale, scale, scale};
@@ -109,7 +173,13 @@ void drawText(SDL_Renderer* r, int x, int y, int scale, const std::string& text,
 
 int textWidth(const std::string& text, int scale) {
     if (text.empty()) return 0;
-    return static_cast<int>(text.size()) * (kGlyphWidth + kSpacing) * scale - kSpacing * scale;
+    size_t i = 0;
+    int count = 0;
+    while (i < text.size()) {
+        nextCodepoint(text, i);
+        count++;
+    }
+    return count * (kGlyphWidth + kSpacing) * scale - kSpacing * scale;
 }
 
 }  // namespace font

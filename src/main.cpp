@@ -39,6 +39,7 @@ struct App {
     bms::Chart chart;
     std::string infoError;
 
+    int lastButton = -1;  // last SDL controller button index, shown for diagnostics
     bool running = true;
 };
 
@@ -108,7 +109,10 @@ void renderList(App& app) {
     font::drawText(app.renderer, kWidth - font::textWidth(counter, 2) - 24, 28, 2, counter, 150, 200,
                    230);
 
-    drawFooter(app, "UP/DOWN: MOVE   A: OPEN   PLUS: QUIT");
+    char hint[96];
+    std::snprintf(hint, sizeof hint, "UP/DOWN: MOVE   A: OPEN   PLUS: QUIT   BTN:%d",
+                  app.lastButton);
+    drawFooter(app, hint);
 }
 
 void renderInfo(App& app) {
@@ -152,7 +156,9 @@ void renderInfo(App& app) {
                        150, 180, 210);
     }
 
-    drawFooter(app, "B: BACK   PLUS: QUIT");
+    char hint[64];
+    std::snprintf(hint, sizeof hint, "B: BACK   PLUS: QUIT   BTN:%d", app.lastButton);
+    drawFooter(app, hint);
 }
 
 void handleKey(App& app, SDL_Keycode key) {
@@ -175,6 +181,7 @@ void handleKey(App& app, SDL_Keycode key) {
 }
 
 void handlePadButton(App& app, Uint8 button) {
+    app.lastButton = static_cast<int>(button);
     if (app.showInfo) {
         if (button == SDL_CONTROLLER_BUTTON_B) app.showInfo = false;
         if (button == SDL_CONTROLLER_BUTTON_A) app.showInfo = false;
@@ -191,6 +198,10 @@ void handlePadButton(App& app, Uint8 button) {
                 app.cursor = (app.cursor + 1) % static_cast<int>(app.entries.size());
             break;
         case SDL_CONTROLLER_BUTTON_A:
+        case SDL_CONTROLLER_BUTTON_B:
+            // The label hint above should make A the confirm button, but the
+            // list screen has no other use for B, so accept it too: a wrong
+            // mapping still lets the player open a chart.
             openChart(app);
             break;
         case SDL_CONTROLLER_BUTTON_START:
@@ -201,6 +212,10 @@ void handlePadButton(App& app, Uint8 button) {
 }
 
 bool init(App& app, const std::string& root) {
+    // Nintendo controllers print A on the right and B at the bottom, the
+    // opposite of Xbox. Without this hint SDL maps by position, so pressing the
+    // button labelled A arrives as SDL_CONTROLLER_BUTTON_B. Use the labels.
+    SDL_SetHint("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "1");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
         std::printf("SDL_Init failed: %s\n", SDL_GetError());
         return false;
