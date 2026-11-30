@@ -588,32 +588,37 @@ void stepLoad(App& app) {
     // judgement would still look at the old lanes while the notes render in the
     // new ones (presses were missing every note).
     if (app.randomMode != 0) {
+        // Only the keys the chart actually has may be used: a 5 key chart has
+        // five key lanes, so randomising into 6/7 would place notes where
+        // nothing is drawn or played.
+        const int keys = l.laneCount - 1;
         std::mt19937 rng(std::random_device{}());
         if (app.randomMode == 1) {  // mirror
             for (bms::Note& n : s.chart.notes) {
                 const int side = n.lane & ~7;
                 const int slot = n.lane - side;
-                if (slot >= 1 && slot <= 7) n.lane = side + (8 - slot);
+                if (slot >= 1 && slot <= keys) n.lane = side + (keys + 1 - slot);
             }
         } else if (app.randomMode == 2) {  // random: one permutation per side
             for (int side = 0; side < bms::kLaneCount; side += 8) {
-                int order[7] = {1, 2, 3, 4, 5, 6, 7};
-                std::shuffle(order, order + 7, rng);
-                int map[8];
-                for (int k = 0; k < 7; k++) map[1 + k] = side + order[k];
+                std::vector<int> order;
+                for (int k = 1; k <= keys; k++) order.push_back(k);
+                std::shuffle(order.begin(), order.end(), rng);
+                int map[8] = {0};
+                for (int k = 0; k < keys; k++) map[1 + k] = side + order[static_cast<size_t>(k)];
                 for (bms::Note& n : s.chart.notes) {
-                    if (n.lane >= side + 1 && n.lane <= side + 7) {
+                    if (n.lane >= side + 1 && n.lane <= side + keys) {
                         const int slot = n.lane - side;
                         n.lane = map[slot];
                     }
                 }
             }
         } else if (app.randomMode == 3) {  // S-random: each note moves on its own
-            std::uniform_int_distribution<int> pick(1, 7);
+            std::uniform_int_distribution<int> pick(1, keys);
             for (bms::Note& n : s.chart.notes) {
                 const int side = n.lane & ~7;
                 const int slot = n.lane - side;
-                if (slot >= 1 && slot <= 7) n.lane = side + pick(rng);
+                if (slot >= 1 && slot <= keys) n.lane = side + pick(rng);
             }
         }
     }
