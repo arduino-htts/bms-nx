@@ -207,6 +207,7 @@ struct App {
     double cueEndMs = 0.0;      // end of a looping clear/fail cue
     int lastCursorSound = -1;   // last row that played the cursor click
     bool cueLooping = false;
+    wav::Sample* cueSample = nullptr;  // which cue is repeating
     std::string scorePath;
     std::vector<songdb::Entry> stale;      // charts whose file changed
     std::vector<bms::Entry> foundCharts;   // everything the walk found
@@ -719,26 +720,23 @@ void updateMenuBgm(App& app, bool wanted) {
 
 // Clear/fail can be looped; gameover and the cursor click are one shots.
 void playCue(App& app, wav::Sample& sample, bool loop) {
+    app.cueSample = &sample;
+    app.cueLooping = loop && sampleMs(sample) > 0.0;
+    app.cueEndMs = app.cueLooping ? nowMs() + sampleMs(sample) : 0.0;
     if (sampleMs(sample) <= 0.0) return;
     audio::trigger(&sample, 1.0f, true);
-    app.cueLooping = loop;
-    app.cueEndMs = loop ? nowMs() + sampleMs(sample) : 0.0;
 }
 
 void updateCue(App& app) {
-    if (!app.cueLooping) return;
-    const double len = sampleMs(app.clearSnd) > 0.0 ? 0.0 : 0.0;
-    (void)len;
-    if (app.cueEndMs <= 0.0) return;
-    if (nowMs() >= app.cueEndMs) {
-        wav::Sample& sample = app.failSnd.frames > 0 ? app.failSnd : app.clearSnd;
-        if (sampleMs(sample) <= 0.0) {
-            app.cueLooping = false;
-            return;
-        }
-        audio::trigger(&sample, 1.0f, true);
-        app.cueEndMs = nowMs() + sampleMs(sample);
+    if (!app.cueLooping || app.cueSample == nullptr || app.cueEndMs <= 0.0) return;
+    if (nowMs() < app.cueEndMs) return;
+    // Restart the very same cue, not whichever one happens to exist.
+    if (sampleMs(*app.cueSample) <= 0.0) {
+        app.cueLooping = false;
+        return;
     }
+    audio::trigger(app.cueSample, 1.0f, true);
+    app.cueEndMs = nowMs() + sampleMs(*app.cueSample);
 }
 
 // Shutters plus banner: used for the end-of-song states and for leaving the
