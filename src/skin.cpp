@@ -167,7 +167,12 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     }
 
     auto soundKey = [&](const char* key) -> std::string {
-        const std::string value = asString(ini, key);
+        // Keys normally live under [sounds]; a stray "sounds.x" written inside
+        // another section still works, because a silent menu is worse than a
+        // permissive lookup.
+        std::string value = asString(ini, key);
+        if (value.empty() && std::string(key).rfind("sounds.", 0) == 0)
+            value = asString(ini, key + 7);
         if (value.empty()) return "";
         if (value[0] == '/') return value;
         return dir + "/" + value;

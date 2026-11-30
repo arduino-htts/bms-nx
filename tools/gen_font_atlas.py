@@ -61,12 +61,18 @@ def main():
     ap.add_argument("--font", required=True)
     ap.add_argument("--face", type=int, default=0)
     ap.add_argument("--cell", type=int, default=16)
+    ap.add_argument("--bits", type=int, default=4, choices=(1, 4),
+                    help="1 keeps the old bilevel atlas, 4 stores 16 levels of coverage")
     ap.add_argument("--out-dir", default="romfs")
     args = ap.parse_args()
 
     cell = args.cell
     columns = 256
-    font = ImageFont.truetype(args.font, size=cell - 1, index=args.face)
+    bits = args.bits
+    # Rendering at 4x and downscaling with a good filter is what removes the
+    # stair-stepped edges a 1bpp atlas shows once it is scaled up on screen.
+    supersample = 4 if bits > 1 else 1
+    font = ImageFont.truetype(args.font, size=(cell - 1) * supersample, index=args.face)
     ascent, descent = font.getmetrics()
     baseline = min(ascent, cell - 1)
 
@@ -80,32 +86,58 @@ def main():
         glyphs.append(cp)
 
     rows = (len(glyphs) + columns - 1) // columns
-    atlas = Image.new("1", (columns * cell, rows * cell), 0)
+    mode = "1" if bits == 1 else "L"
+    atlas = Image.new(mode, (columns * cell, rows * cell), 0)
     draw = ImageDraw.Draw(atlas)
-    for slot, cp in enumerate(glyphs):
-        x = (slot % columns) * cell
-        y = (slot // columns) * cell
-        draw.text((x, y - (ascent - baseline)), chr(cp), font=font, fill=1)
+    big = None
+    if supersample > 1:
+        big = Image.new("L", (columns * cell * supersample, rows * cell * supersample), 0)
+        big_draw = ImageDraw.Draw(big)
+        for slot, cp in enumerate(glyphs):
+            x = (slot % columns) * cell * supersample
+            y = (slot // columns) * cell * supersample
+            big_draw.text((x, y - (ascent - baseline)), chr(cp), font=font, fill=255)
+        atlas = big.resize((columns * cell, rows * cell), Image.LANCZOS)
+        draw = ImageDraw.Draw(atlas)
+    else:
+        for slot, cp in enumerate(glyphs):
+            x = (slot % columns) * cell
+            y = (slot // columns) * cell
+            draw.text((x, y - (ascent - baseline)), chr(cp), font=font, fill=1)
 
     out = pathlib.Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     atlas.save(out / "font16.bin", "PNG")  # placeholder, replaced below
 
-    # Packed 1bpp rows (MSB first), which is what the runtime uploads.
+    # Packed rows, MSB first, which is what the runtime uploads.
     data = bytearray()
     px = atlas.load()
-    for y in range(atlas.height):
-        acc = 0
-        bits = 0
-        for x in range(atlas.width):
-            acc = (acc << 1) | (1 if px[x, y] else 0)
-            bits += 1
-            if bits == 8:
-                data.append(acc)
-                acc = 0
-                bits = 0
-        if bits:
-            data.append(acc << (8 - bits))
+    if bits == 1:
+        for y in range(atlas.height):
+            acc = 0
+            nbits = 0
+            for x in range(atlas.width):
+                acc = (acc << 1) | (1 if px[x, y] else 0)
+                nbits += 1
+                if nbits == 8:
+                    data.append(acc)
+                    acc = 0
+                    nbits = 0
+            if nbits:
+                data.append(acc << (8 - nbits))
+    else:
+        for y in range(atlas.height):
+            row = bytearray()
+            hi = 0
+            for x in range(atlas.width):
+                level = (px[x, y] * 15 + 127) // 255  # 0..15 coverage
+                if x % 2 == 0:
+                    hi = level << 4
+                else:
+                    row.append(hi | level)
+            if atlas.width % 2:
+                row.append(hi)
+            data.extend(row)
     (out / "font16.bin").write_bytes(bytes(data))
 
     entries = sorted((cp << 16) | slot for slot, cp in enumerate(glyphs))
@@ -115,6 +147,7 @@ def main():
              f"constexpr int kFontColumns = {columns};",
              f"constexpr int kFontRows = {rows};",
              f"constexpr int kFontGlyphCount = {len(glyphs)};",
+             f"constexpr int kFontBpp = {bits};",
              f"constexpr int kFontAtlasBytes = {len(data)};",
              f"constexpr uint32_t kFontIndex[{len(entries)}] = {{"]
     row = "   "

@@ -6,7 +6,8 @@ constexpr int kFontCell = 16;
 constexpr int kFontColumns = 256;
 constexpr int kFontRows = 167;
 constexpr int kFontGlyphCount = 42675;
-constexpr int kFontAtlasBytes = 1368064;
+constexpr int kFontBpp = 4;
+constexpr int kFontAtlasBytes = 5472256;
 constexpr uint32_t kFontIndex[42675] = {
     0x00200000u, 0x00210001u, 0x00220002u, 0x00230003u, 0x00240004u, 0x00250005u,
     0x00260006u, 0x00270007u, 0x00280008u, 0x00290009u, 0x002A000Au, 0x002B000Bu,

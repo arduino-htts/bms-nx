@@ -107,7 +107,9 @@ bool readAtlas(std::vector<unsigned char>& bits, const char*& source) {
 // around 0.5-1 MB instead of the whole texture.
 void uploadBands(SDL_Texture* tex, const std::vector<unsigned char>& bits, bool alphaOnly) {
     constexpr int kBand = 128;
-    const size_t stride = static_cast<size_t>((kWidth + 7) / 8);
+    // One byte holds eight bilevel pixels, or two 4 bit coverage values.
+    const size_t stride = (kFontBpp == 1) ? static_cast<size_t>((kWidth + 7) / 8)
+                                          : static_cast<size_t>((kWidth + 1) / 2);
     for (int y0 = 0; y0 < kHeight; y0 += kBand) {
         const int rows = std::min(kBand, kHeight - y0);
         SDL_Rect area{0, y0, kWidth, rows};
@@ -117,8 +119,15 @@ void uploadBands(SDL_Texture* tex, const std::vector<unsigned char>& bits, bool 
                 const unsigned char* row = bits.data() + static_cast<size_t>(y0 + y) * stride;
                 unsigned char* dst = band.data() + static_cast<size_t>(y) * kWidth;
                 for (int x = 0; x < kWidth; x++) {
-                    const unsigned char byte = row[static_cast<size_t>(x) / 8];
-                    dst[x] = (((byte >> (7 - (x % 8))) & 1u) != 0) ? 0xFF : 0x00;
+                    if (kFontBpp == 1) {
+                        const unsigned char byte = row[static_cast<size_t>(x) / 8];
+                        dst[x] = (((byte >> (7 - (x % 8))) & 1u) != 0) ? 0xFF : 0x00;
+                    } else {
+                        const unsigned char byte = row[static_cast<size_t>(x) / 2];
+                        const unsigned char level =
+                            (x % 2 == 0) ? (byte >> 4) : (byte & 0x0F);
+                        dst[x] = static_cast<unsigned char>(level * 17);
+                    }
                 }
             }
             SDL_UpdateTexture(tex, &area, band.data(), kWidth);
@@ -128,8 +137,17 @@ void uploadBands(SDL_Texture* tex, const std::vector<unsigned char>& bits, bool 
                 const unsigned char* row = bits.data() + static_cast<size_t>(y0 + y) * stride;
                 uint32_t* dst = band.data() + static_cast<size_t>(y) * kWidth;
                 for (int x = 0; x < kWidth; x++) {
-                    const unsigned char byte = row[static_cast<size_t>(x) / 8];
-                    dst[x] = (((byte >> (7 - (x % 8))) & 1u) != 0) ? 0xFFFFFFFFu : 0x00000000u;
+                    unsigned char level = 0;
+                    if (kFontBpp == 1) {
+                        const unsigned char byte = row[static_cast<size_t>(x) / 8];
+                        level = (((byte >> (7 - (x % 8))) & 1u) != 0) ? 0xFF : 0x00;
+                    } else {
+                        const unsigned char byte = row[static_cast<size_t>(x) / 2];
+                        const unsigned char nibble =
+                            (x % 2 == 0) ? (byte >> 4) : (byte & 0x0F);
+                        level = static_cast<unsigned char>(nibble * 17);
+                    }
+                    dst[x] = (static_cast<uint32_t>(level) << 24);
                 }
             }
             SDL_UpdateTexture(tex, &area, band.data(), kWidth * static_cast<int>(sizeof(uint32_t)));
@@ -162,6 +180,11 @@ bool init(SDL_Renderer* renderer) {
         return false;
     }
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    // Linear filtering keeps the glyphs soft when they are drawn at scale 2 or 3
+    // instead of turning every edge into a staircase.
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+    SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
+#endif
     uploadBands(tex, bits, alphaOnly);
 
     g_atlas = tex;

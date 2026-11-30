@@ -207,3 +207,10 @@ int SDL_RenderSetClipRect(SDL_Renderer* r, const SDL_Rect* rect);
 enum { SDL_FLIP_NONE = 0, SDL_FLIP_HORIZONTAL = 1, SDL_FLIP_VERTICAL = 2 };
 int SDL_RenderCopyEx(SDL_Renderer* r, SDL_Texture* t, const SDL_Rect* src, const SDL_Rect* dst,
                      double angle, const void* center, int flip);
+
+#define SDL_VERSION_ATLEAST(x, y, z) ((SDL_MAJOR_VERSION > (x)) || (SDL_MAJOR_VERSION == (x) && SDL_MINOR_VERSION > (y)) || (SDL_MAJOR_VERSION == (x) && SDL_MINOR_VERSION == (y) && SDL_PATCHLEVEL >= (z)))
+#define SDL_MAJOR_VERSION 2
+#define SDL_MINOR_VERSION 0
+#define SDL_PATCHLEVEL 20
+enum SDL_ScaleMode { SDL_ScaleModeNearest, SDL_ScaleModeLinear, SDL_ScaleModeBest };
+int SDL_SetTextureScaleMode(SDL_Texture* t, int mode);
