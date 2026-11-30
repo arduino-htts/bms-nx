@@ -160,6 +160,7 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     for (int lane = 0; lane < 8; lane++) {
         out.lane[lane] = loadPerLane(renderer, dir, "lane", lane);
         out.note[lane] = loadPerLane(renderer, dir, "note", lane);
+        out.beam[lane] = loadPerLane(renderer, dir, "beam", lane);
     }
 
     auto loadNamed = [&](const char* key) -> SDL_Texture* {
@@ -167,8 +168,8 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
         if (name.empty()) return nullptr;
         return loadTexture(renderer, dir + "/" + name);
     };
+    // The glow is really the EZ2 assist line, so it keeps its own key.
     out.glow = loadNamed("textures.note_glow");
-    out.beam = loadNamed("textures.beam");
     out.explosion = loadNamed("textures.explosion");
     out.judge = loadNamed("textures.judge");
     out.combo = loadNamed("textures.combo");
@@ -189,6 +190,21 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
         }
         std::printf("skin: notes -> white=%s black=%s\n", white ? "yes" : "no",
                     black ? "yes" : "no");
+    }
+
+    // Beams follow the same white/black parity rule as notes.
+    {
+        SDL_Texture* white = nullptr;
+        SDL_Texture* black = nullptr;
+        for (int lane = 1; lane <= 7; lane++) {
+            if (!out.beam[lane]) continue;
+            if (lane % 2 == 1 && !white) white = out.beam[lane];
+            if (lane % 2 == 0 && !black) black = out.beam[lane];
+        }
+        for (int lane = 1; lane <= 7; lane++) {
+            if (out.beam[lane]) continue;
+            out.beam[lane] = (lane % 2 == 1) ? white : black;
+        }
     }
 
     // Use the art's own note height instead of a fixed 20 px.
@@ -225,9 +241,9 @@ void unload(Skin& s) {
     for (int i = 0; i < 8; i++) {
         drop(s.lane[i]);
         drop(s.note[i]);
+        drop(s.beam[i]);
     }
     drop(s.glow);
-    drop(s.beam);
     drop(s.explosion);
     drop(s.judge);
     drop(s.combo);

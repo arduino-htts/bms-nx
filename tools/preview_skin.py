@@ -83,6 +83,7 @@ def main():
     ap.add_argument("out", type=pathlib.Path)
     ap.add_argument("--notes", type=int, default=8, help="notes drawn per key lane")
     ap.add_argument("--judge", type=int, default=0, help="judge frame to draw (0-4 block)")
+    ap.add_argument("--assist", action="store_true", help="draw the EZ2 assist line")
     args = ap.parse_args()
 
     cfg = load_ini(args.skin)
@@ -146,7 +147,7 @@ def main():
             y = judge_y - 40 - i * 62
             if y < lane_y:
                 break
-            if glow:
+            if glow and args.assist:
                 g = glow.resize((w * 2, h * 3), Image.LANCZOS)
                 canvas.alpha_composite(g, (nx - w // 2, y - h))
             scaled = note.resize((w, h), Image.LANCZOS)

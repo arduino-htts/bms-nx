@@ -52,8 +52,8 @@ struct Skin {
     SDL_Texture* panel = nullptr;
     SDL_Texture* lane[8] = {nullptr};
     SDL_Texture* note[8] = {nullptr};
-    SDL_Texture* glow = nullptr;
-    SDL_Texture* beam = nullptr;
+    SDL_Texture* glow = nullptr;  // EZ2 assist line; only shown when enabled
+    SDL_Texture* beam[8] = {nullptr};  // beam_0 is the scratch beam
     SDL_Texture* explosion = nullptr;
     SDL_Texture* judge = nullptr;
     SDL_Texture* combo = nullptr;

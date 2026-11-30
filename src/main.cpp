@@ -92,6 +92,7 @@ struct App {
     skin::Skin skin;
     std::string skinDir;
     bool preAutoplay = false;  // chosen before a run starts
+    bool assistLine = false;   // EZ2 assist line (the note_glow texture)
     int fieldPos = 1;          // 0 left, 1 center, 2 right (ignored by a skin)
     std::string keymapPath;
     int keyCursor = 0;      // selected lane in the key config screen
@@ -171,7 +172,10 @@ void renderList(App& app) {
     std::snprintf(counter, sizeof counter, "%d CHARTS", static_cast<int>(app.entries.size()));
     font::drawTextAligned(app.renderer, kWidth - 24, 36, 1, font::Align::Right, counter, 150, 200, 230);
 
-    drawFooter(app, "UP/DOWN: MOVE   A: OPEN   X: KEY CONFIG   PLUS: QUIT");
+    font::drawText(app.renderer, 40, kHeight - 76, 1,
+                   std::string("ASSIST LINE (EZ2): ") + (app.assistLine ? "ON" : "OFF"), 120,
+                   150, 190);
+    drawFooter(app, "UP/DOWN: MOVE  A: OPEN  Y: ASSIST  X: KEY CONFIG  PLUS: QUIT");
 }
 
 void renderInfo(App& app) {
@@ -463,9 +467,9 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         const double since = nowMs - p.laneHitMs[lane];
         if (since >= 0.0 && since < 180.0) {
             const Uint8 alpha = static_cast<Uint8>(180.0 * (1.0 - since / 180.0));
-            if (textured && sk.beam)
-                skin::draw(app.renderer, sk.beam, skin::Rect{x, laneY, w, laneH}, 255, 255, 255,
-                           alpha);
+            if (textured && sk.beam[slot])
+                skin::draw(app.renderer, sk.beam[slot], skin::Rect{x, laneY, w, laneH}, 255, 255,
+                           255, alpha);
             else
                 drawRect(app.renderer, x, laneY, w, laneH, 90, 170, 255,
                          static_cast<Uint8>(alpha / 3));
@@ -491,7 +495,7 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         if (y < laneY || y > judgeY + 8) continue;
 
         if (textured && sk.note[slot]) {
-            if (sk.glow)
+            if (sk.glow && app.assistLine)
                 skin::draw(app.renderer, sk.glow, skin::Rect{nx - w / 2, y - noteH, w * 2,
                                                              noteH * 3},
                            255, 255, 255, 110);
@@ -764,6 +768,8 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
     } else if (key == SDLK_DOWN) {
         if (!app.entries.empty())
             app.cursor = (app.cursor + 1) % static_cast<int>(app.entries.size());
+    } else if (key == SDLK_y) {
+        app.assistLine = !app.assistLine;
     } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
         openChart(app);
     } else if (key == SDLK_q) {
@@ -845,6 +851,8 @@ void handlePadButton(App& app, Uint8 button) {
     } else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
         if (!app.entries.empty())
             app.cursor = (app.cursor + 1) % static_cast<int>(app.entries.size());
+    } else if (button == SDL_CONTROLLER_BUTTON_Y) {
+        app.assistLine = !app.assistLine;
     } else if (button == SDL_CONTROLLER_BUTTON_X) {
         app.screen = Screen::Keys;
     } else if (button == SDL_CONTROLLER_BUTTON_A || button == SDL_CONTROLLER_BUTTON_B) {
