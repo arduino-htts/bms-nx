@@ -228,6 +228,11 @@ int laneForButton(const Map& map, int button) {
     return -1;
 }
 
+int displayButton(const Map& map, int stored) {
+    if (stored < 0) return stored;
+    return (map.padLabels == 0) ? faceSwapped(stored) : stored;
+}
+
 int laneForAxis(const Map& map, int axis, int value) {
     if (axis < 0) return -1;
     constexpr int kThreshold = 16000;  // roughly half deflection

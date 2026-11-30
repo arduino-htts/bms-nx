@@ -47,6 +47,11 @@ int laneForScancode(const Map& map, int scancode);
 int laneForButton(const Map& map, int button);
 int laneForAxis(const Map& map, int axis, int value);
 
+// The controller index to *show* for a stored binding. Lookup compares against
+// the swapped index when padLabels is 0, so the label must apply the same
+// transform or the config screen lists names that contradict the actual key.
+int displayButton(const Map& map, int stored);
+
 // Adds a binding; the same control bound twice is ignored.
 void addKey(Map& map, int lane, int scancode);
 void addButton(Map& map, int lane, int button);

@@ -280,7 +280,7 @@ void renderKeys(App& app) {
         std::string buttons;
         for (int j = 0; j < app.keys.buttonCount[i]; j++) {
             if (!buttons.empty()) buttons += " ";
-            buttons += buttonName(app.keys.buttons[i][j]);
+            buttons += buttonName(keymap::displayButton(app.keys, app.keys.buttons[i][j]));
         }
         std::string axes;
         for (int j = 0; j < app.keys.axisCount[i]; j++) {
