@@ -451,8 +451,9 @@ void renderLoading(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
     SDL_RenderClear(app.renderer);
 
-    // Background: the chart's jacket, else the bundled clip, filling the screen.
-    bga::draw(app.bgaPlayer, 0, 0, kWidth, kHeight);
+    // Background: the chart's jacket, else the bundled clip. Covered, so the
+    // frame spans the full width and may overflow vertically.
+    bga::drawCover(app.bgaPlayer, 0, 0, kWidth, kHeight);
 
     const double progress =
         l.queue.empty() ? 1.0 : static_cast<double>(l.cursor) / static_cast<double>(l.queue.size());

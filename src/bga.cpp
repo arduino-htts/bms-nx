@@ -341,6 +341,26 @@ void draw(Player& player, int x, int y, int w, int h) {
     SDL_RenderCopy(player.renderer, tex, nullptr, &dst);
 }
 
+void drawCover(Player& player, int x, int y, int w, int h) {
+    SDL_Texture* tex = player.videoActive ? player.videoTexture : player.current;
+    if (!tex) tex = player.stage;
+    if (!tex) return;
+    int tw = 0, th = 0;
+    SDL_QueryTexture(tex, nullptr, nullptr, &tw, &th);
+    if (tw <= 0 || th <= 0) return;
+    // Cover: the larger of the two ratios, so the frame overflows on one axis.
+    const double scale = std::max(static_cast<double>(w) / tw, static_cast<double>(h) / th);
+    const int dw = static_cast<int>(tw * scale);
+    const int dh = static_cast<int>(th * scale);
+    SDL_Rect dst{x + (w - dw) / 2, y + (h - dh) / 2, dw, dh};
+
+    // Clip so the overflow cannot paint over anything outside the area.
+    SDL_Rect clip{x, y, w, h};
+    SDL_RenderSetClipRect(player.renderer, &clip);
+    SDL_RenderCopy(player.renderer, tex, nullptr, &dst);
+    SDL_RenderSetClipRect(player.renderer, nullptr);
+}
+
 void shutdown(Player& player) {
     stopVideo(player);
     for (auto& kv : player.cache)

@@ -52,6 +52,8 @@ void ensureBackground(Player& player, double nowMs);
 void tickVideo(Player& player, double nowMs);
 // Draws the current image (or the jacket) fitted inside `area`, centred.
 void draw(Player& player, int x, int y, int w, int h);
+// Fills `area` completely: scaled to cover, cropped, centred.
+void drawCover(Player& player, int x, int y, int w, int h);
 void shutdown(Player& player);
 
 }  // namespace bga

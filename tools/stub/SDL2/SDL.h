@@ -193,3 +193,5 @@ typedef struct SDL_ControllerAxisEvent {
 } SDL_ControllerAxisEvent;
 
 Uint32 SDL_GetTicks(void);
+
+int SDL_RenderSetClipRect(SDL_Renderer* r, const SDL_Rect* rect);
