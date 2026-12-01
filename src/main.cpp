@@ -18,6 +18,9 @@
 #include <fstream>
 
 #include <dirent.h>
+#include <thread>
+#include <mutex>
+#include <atomic>
 #include <list>
 #include <sys/stat.h>
 #include <string>
@@ -497,6 +500,7 @@ void renderKeys(App& app) {
 // Loads the jacket of whichever song is highlighted; parses one chart and only
 // when the selection actually moves.
 double nowMs();
+
 void beginLoad(App& app);
 
 void updateListArtwork(App& app) {
@@ -1406,9 +1410,13 @@ struct SampleCache {
     std::map<std::string, wav::Sample> items;
     std::list<std::string> order;  // oldest first
     size_t bytes = 0;
-    size_t budget = 96u * 1024u * 1024u;
+    // The player asks to be launched in full-memory mode, so the cache can be
+    // generous: a warm library then loads a song almost instantly.
+    size_t budget = 512u * 1024u * 1024u;
+    std::mutex mutex;
 
     bool get(const std::string& path, wav::Sample& out) {
+        std::lock_guard<std::mutex> lock(mutex);
         const auto it = items.find(path);
         if (it == items.end()) return false;
         out = it->second;
@@ -1418,6 +1426,7 @@ struct SampleCache {
     }
 
     void put(const std::string& path, const wav::Sample& sample) {
+        std::lock_guard<std::mutex> lock(mutex);
         const size_t size = sample.pcm.size() * sizeof(int16_t);
         if (size > budget / 4) return;  // a single huge sample is not worth caching
         const auto inserted = items.emplace(path, sample);
@@ -1437,6 +1446,88 @@ struct SampleCache {
 };
 
 SampleCache g_sampleCache;
+
+// Decoding keysounds is a mix of card reads and Vorbis work, so a couple of
+// workers overlap the two and finish a song several times sooner. The loader is
+// indexed by #WAV id, so each worker only ever writes its own slot.
+struct DecodePool {
+    std::vector<std::thread> threads;
+    std::atomic<size_t> next{0};
+    std::atomic<int> done{0};
+    std::atomic<int> failed{0};
+    std::atomic<int> hits{0};
+    std::atomic<bool> stop{false};
+    bool running = false;
+    std::mutex mutex;                      // guards `decoded`
+    std::map<std::string, size_t> decoded;
+
+    void join() {
+        for (std::thread& worker : threads)
+            if (worker.joinable()) worker.join();
+        threads.clear();
+        running = false;
+    }
+};
+
+DecodePool g_pool;
+
+// Pulls #WAV ids off the queue until it is empty, decodes the file, and drops the
+// result into the slot for that id. Every worker writes a different slot, so no
+// locking is needed for the samples themselves.
+void decodeWorker(App* appp) {
+    App::Loader& l = appp->loader;
+    for (;;) {
+        if (g_pool.stop.load()) return;
+        const size_t ticket = g_pool.next.fetch_add(1);
+        if (ticket >= l.queue.size()) return;
+        const size_t id = l.queue[ticket];
+        const std::string& declared = l.chart.wavPaths[id];
+
+        wav::Sample sample;
+        bool loaded = false;
+        const std::string path = bms::resolveKeysound(l.chart, declared);
+        if (!path.empty()) {
+            std::lock_guard<std::mutex> lock(g_pool.mutex);
+            const auto seen = g_pool.decoded.find(path);
+            if (seen != g_pool.decoded.end()) {
+                const size_t other = seen->second;
+                if (other < l.sounds.size() && !l.sounds[other].pcm.empty()) {
+                    sample = l.sounds[other];
+                    loaded = true;
+                    g_pool.hits.fetch_add(1);
+                }
+            }
+        }
+        if (!loaded && !path.empty()) {
+            if (g_sampleCache.get(path, sample)) {
+                loaded = true;
+                g_pool.hits.fetch_add(1);
+            } else {
+                std::string error;
+                loaded = wav::load(path, sample, error);
+            }
+        }
+
+        if (loaded) {
+            l.sounds[id] = sample;
+            if (!path.empty()) {
+                {
+                    std::lock_guard<std::mutex> lock(g_pool.mutex);
+                    g_pool.decoded.emplace(path, id);
+                }
+                g_sampleCache.put(path, sample);
+            }
+            g_pool.done.fetch_add(1);
+        } else {
+            g_pool.failed.fetch_add(1);
+            g_pool.done.fetch_add(1);
+        }
+    }
+}
+
+
+
+
 
 }  // namespace
 
@@ -1461,10 +1552,25 @@ void beginLoad(App& app) {
     // No video here: the loading screen shows a static image only. The looped
     // fallback clip is reserved for charts that have no BGA at all.
     app.screen = Screen::Loading;
+
+    // Two workers: one can be waiting on the card while the other decodes.
+    g_pool.join();
+    g_pool.next.store(0);
+    g_pool.done.store(0);
+    g_pool.failed.store(0);
+    g_pool.hits.store(0);
+    g_pool.stop.store(false);
+    g_pool.decoded.clear();
+    g_pool.running = true;
+    constexpr int kDecodeWorkers = 2;
+    for (int i = 0; i < kDecodeWorkers; i++)
+        g_pool.threads.emplace_back(decodeWorker, &app);
 }
 
 // Plus during loading aborts it and goes back to the chart list.
 void cancelLoad(App& app) {
+    g_pool.stop.store(true);
+    g_pool.join();
     bga::shutdown(app.bgaPlayer);
     audio::stopAll();
     app.loader = App::Loader{};
@@ -1475,38 +1581,16 @@ void cancelLoad(App& app) {
 void stepLoad(App& app) {
     if (app.loader.finished) return;
     App::Loader& l = app.loader;
-    // 24 ms per frame: the loading screen only needs to stay watchable, and a
-    // bigger slice cuts the total time on charts with hundreds of keysounds.
-    const Uint32 deadline = SDL_GetTicks() + 24;
-    while (l.cursor < l.queue.size()) {
-        const size_t id = l.queue[l.cursor++];
-        const std::string& declared = l.chart.wavPaths[id];
-        const std::string path = bms::resolveKeysound(l.chart, declared);
-        if (!path.empty()) {
-            const auto seen = l.decoded.find(path);
-            if (seen != l.decoded.end() && seen->second < l.sounds.size()) {
-                l.sounds[id] = l.sounds[seen->second];  // same file, reuse the decode
-                l.fromCache++;
-            } else if (g_sampleCache.get(path, l.sounds[id])) {
-                l.decoded.emplace(path, id);
-                l.fromCache++;
-            } else {
-                std::string err;
-                if (wav::load(path, l.sounds[id], err)) {
-                    l.decoded.emplace(path, id);
-                    g_sampleCache.put(path, l.sounds[id]);
-                } else {
-                    l.failed++;
-                }
-            }
-        } else {
-            l.failed++;
-        }
-        if (SDL_GetTicks() >= deadline) break;
+
+    // The workers own the decoding; this function only watches them and, once
+    // they are finished, builds the session.
+    if (g_pool.running) {
+        l.cursor = static_cast<size_t>(g_pool.done.load());
+        if (g_pool.done.load() < static_cast<int>(l.queue.size())) return;
+        g_pool.join();
+        l.failed = static_cast<size_t>(g_pool.failed.load());
+        l.fromCache = g_pool.hits.load();
     }
-
-
-    if (l.cursor < l.queue.size()) return;
 
     // Done: hand the decoded samples to a play session.
     PlaySession s;
@@ -1641,7 +1725,7 @@ void stepLoad(App& app) {
     }
     logLine("play: %d keysounds loaded, %d failed, %d unique files, %d from cache, %.1f ms",
             static_cast<int>(l.queue.size() - l.failed), static_cast<int>(l.failed),
-            static_cast<int>(l.decoded.size()), l.fromCache,
+            static_cast<int>(g_pool.decoded.size()), l.fromCache,
             static_cast<double>(SDL_GetTicks()) - l.startedMs);
 
     if (!audio::init()) {
@@ -1670,8 +1754,9 @@ void renderLoading(App& app) {
         skin::draw(app.renderer, app.skin.defBg, skin::Rect{0, 0, kWidth, kHeight});
     }
 
+    const int finished = g_pool.running ? g_pool.done.load() : static_cast<int>(l.cursor);
     const double progress =
-        l.queue.empty() ? 1.0 : static_cast<double>(l.cursor) / static_cast<double>(l.queue.size());
+        l.queue.empty() ? 1.0 : static_cast<double>(finished) / static_cast<double>(l.queue.size());
 
     // Progress bar along the very bottom.
     constexpr int kBarH = 10;
