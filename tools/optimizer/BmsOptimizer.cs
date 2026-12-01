@@ -59,6 +59,7 @@ namespace BmsOptimizer
                 else if (a == "--images") form.SetConvertImages(true);
                 else if (a == "--audio") form.SetConvertAudio(true);
                 else if (a == "--delete") form.SetDeleteOriginals(true);
+                else if (a == "--fixmpg") form.SetFixMpg(true);
                 else if (a == "--bitrate" && i + 1 < args.Length) form.SetBitrate(args[++i]);
                 else if (a == "--width" && i + 1 < args.Length) form.SetWidth(args[++i]);
                 else if (a == "--ogg" && i + 1 < args.Length) form.SetOggQuality(args[++i]);
@@ -122,6 +123,7 @@ namespace BmsOptimizer
         private CheckBox _images = new CheckBox();
         private CheckBox _audio = new CheckBox();
         private CheckBox _deleteOriginals = new CheckBox();
+        private CheckBox _fixMpg = new CheckBox();
         private NumericUpDown _bitrate = new NumericUpDown();
         private NumericUpDown _width = new NumericUpDown();
         private NumericUpDown _maxImage = new NumericUpDown();
@@ -285,6 +287,11 @@ namespace BmsOptimizer
             };
             Controls.Add(browseFfmpeg);
 
+            _fixMpg.Text = "repair existing .mpg files (MPEG-2 or program stream)";
+            _fixMpg.SetBounds(474, 220, 430, 22);
+            _fixMpg.Checked = true;
+            Controls.Add(_fixMpg);
+
             _deleteOriginals.Text = "delete originals after a successful conversion";
             _deleteOriginals.SetBounds(12, 220, 420, 22);
             Controls.Add(_deleteOriginals);
@@ -325,6 +332,7 @@ namespace BmsOptimizer
         public void SetConvertImages(bool on) { _images.Checked = on; }
         public void SetConvertAudio(bool on) { _audio.Checked = on; }
         public void SetDeleteOriginals(bool on) { _deleteOriginals.Checked = on; }
+        public void SetFixMpg(bool on) { _fixMpg.Checked = on; }
         public void SetBitrate(string value) { _bitrate.Value = decimal.Parse(value); }
         public void SetWidth(string value) { _width.Value = decimal.Parse(value); }
         public void SetOggQuality(string value) { _oggQuality.Value = decimal.Parse(value); }
@@ -399,11 +407,17 @@ namespace BmsOptimizer
             string ffmpeg = _ffmpeg.Text.Trim();
             try
             {
+                HashSet<string> seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 List<string> files = new List<string>();
                 foreach (string pattern in new string[] { "*.avi", "*.wmv", "*.mp4", "*.mov", "*.mkv", "*.webm",
-                                                          "*.bmp", "*.tga", "*.png", "*.jpg", "*.jpeg", "*.wav" })
+                                                          "*.bmp", "*.tga", "*.png", "*.jpg", "*.jpeg", "*.wav",
+                                                          "*.mpg", "*.MPG", "*.mpeg", "*.MPEG" })
                 {
-                    try { files.AddRange(Directory.GetFiles(root, pattern, SearchOption.AllDirectories)); }
+                    try
+                    {
+                        foreach (string found in Directory.GetFiles(root, pattern, SearchOption.AllDirectories))
+                            if (seenPaths.Add(found)) files.Add(found);
+                    }
                     catch (Exception) { }
                 }
 
@@ -416,6 +430,8 @@ namespace BmsOptimizer
                     else if (_images.Checked && (ext == ".bmp" || ext == ".tga" || ext == ".png" ||
                                                   ext == ".jpg" || ext == ".jpeg")) work.Add(file);
                     else if (_audio.Checked && ext == ".wav") work.Add(file);
+                    else if (_fixMpg.Checked && (ext == ".mpg" || ext == ".mpeg") && NeedsRepair(file))
+                        work.Add(file);
                 }
 
                 _total = work.Count;
@@ -443,6 +459,10 @@ namespace BmsOptimizer
                         else if (ext == ".wav")
                         {
                             ConvertAudio(file, ffmpeg);
+                        }
+                        else if (ext == ".mpg" || ext == ".mpeg")
+                        {
+                            RepairVideo(file, ffmpeg);
                         }
                         else
                         {
@@ -525,6 +545,69 @@ namespace BmsOptimizer
                 File.Delete(input);
                 _savedBytes += before - after;
             }
+        }
+
+        // True when the file is not a raw MPEG-1 elementary stream, which is the
+        // only thing the console can decode: an MPEG-2 stream, or a program
+        // stream where pack headers sit in front of the video.
+        private static bool NeedsRepair(string path)
+        {
+            byte[] head;
+            try
+            {
+                using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read))
+                {
+                    head = new byte[65536];
+                    int got = stream.Read(head, 0, head.Length);
+                    Array.Resize(ref head, got);
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+
+            for (int i = 0; i + 3 < head.Length; i++)
+            {
+                if (head[i] != 0 || head[i + 1] != 0 || head[i + 2] != 1) continue;
+                if (head[i + 3] == 0xBA) return true;       // pack header: program stream
+                if (head[i + 3] == 0xB3)                    // sequence header: is it MPEG-2?
+                {
+                    int limit = Math.Min(head.Length, i + 64);
+                    for (int j = i + 4; j + 3 < limit; j++)
+                    {
+                        if (head[j] == 0 && head[j + 1] == 0 && head[j + 2] == 1 && head[j + 3] == 0xB5)
+                            return true;                    // sequence extension
+                    }
+                    return false;
+                }
+            }
+            return true;  // no sequence header at all: rebuild it
+        }
+
+        private void RepairVideo(string input, string ffmpeg)
+        {
+            string temporary = input + ".repair.mpg";
+            string args = string.Format(CultureInfo.InvariantCulture,
+                "-y -i \"{0}\" -c:v mpeg1video -b:v {1}k -maxrate {1}k -bufsize {2}k " +
+                "-vf scale={3}:-2 -pix_fmt yuv420p -an -f mpeg1video \"{4}\"",
+                input, (int)_bitrate.Value, (int)_bitrate.Value * 2, (int)_width.Value, temporary);
+
+            string outputText;
+            int code = Ffmpeg.Run(ffmpeg, args, out outputText);
+            if (code != 0 || !File.Exists(temporary))
+            {
+                Log("  ! " + Path.GetFileName(input) + ": could not be repaired");
+                try { File.Delete(temporary); } catch (Exception) { }
+                return;
+            }
+
+            long before = new FileInfo(input).Length;
+            long after = new FileInfo(temporary).Length;
+            File.Delete(input);
+            File.Move(temporary, input);
+            Log("repair " + Path.GetFileName(input) + "  " + (before / 1024) + " KB -> " +
+                (after / 1024) + " KB (now MPEG-1 elementary)");
         }
 
         private void ConvertAudio(string input, string ffmpeg)

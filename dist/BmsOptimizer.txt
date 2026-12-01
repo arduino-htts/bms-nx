@@ -1,39 +1,49 @@
 bms-nx library optimizer
 ========================
 
-Prepares a BMS folder for bms-nx: converts BGA video to MPEG-1, re-encodes heavy
-artwork, and turns WAV keysounds into OGG. New files are written next to the
-originals with the extension the player looks for first, so no chart file needs
-editing.
+Prepares a BMS folder for bms-nx: converts BGA video to MPEG-1, repairs .mpg
+files the console cannot decode, re-encodes heavy artwork, and turns WAV
+keysounds into OGG. New files are written next to the originals with the
+extension the player looks for first, so no chart file needs editing.
 
 Requirements
 ------------
 Windows with the .NET Framework 4 (built in on Windows 7 and later).
-FFmpeg is needed for video and audio: put ffmpeg.exe next to BmsOptimizer.exe,
-or have it on PATH. The tool finds it automatically.
+FFmpeg is needed for video, repair and audio: put ffmpeg.exe next to
+BmsOptimizer.exe, or have it on PATH. The tool finds it automatically.
+
+What it does
+------------
+BGA video      AVI / WMV / MP4 / MOV / MKV / WEBM -> MPEG-1 elementary stream.
+               Bitrate 1200 kbps and max width 640 are good defaults; the image is
+               never upscaled and the aspect ratio is kept.
+Repair         Existing .mpg / .mpeg files that are MPEG-2, or that are program
+               streams (pack headers in front of the video), are decoded and
+               rewritten as raw MPEG-1. The console decodes only that, and a
+               program stream shows up as noise otherwise.
+Images         BMP and TGA become PNG; images wider than "max width" are scaled
+               down; oversized JPEG is re-encoded at the given quality.
+Keysounds      WAV -> OGG (libvorbis). The player prefers .ogg over .wav, which
+               cuts both loading time and card usage.
 
 How to use
 ----------
 1. Pick the folder that holds your songs (the one with the song folders inside).
-2. Leave BGA / Images / Keysounds ticked as you want them.
-   - bitrate 1200 kbps and max width 640 is a good BGA default.
-   - OGG quality 3 keeps keysounds small without audible loss.
+2. Leave the four options ticked as you want them.
 3. Tick "delete originals" if you want the space back. Only files that were
-   successfully replaced are removed.
-4. Start. The log shows every file it touched.
+   successfully replaced are removed, and "repair" always replaces in place.
+4. Start. The log lists every file it touched and its before/after size.
 
 Command line
 ------------
-BmsOptimizer.exe --run <folder> [--bga] [--images] [--audio] [--delete]
-                 [--bitrate 1200] [--width 640] [--ogg 3]
+BmsOptimizer.exe --run <folder> [--bga] [--images] [--audio] [--fixmpg]
+                 [--delete] [--bitrate 1200] [--width 640] [--ogg 3]
 
 BmsOptimizer.exe --selftest      prints where ffmpeg was found
 
 Notes
 -----
-* Video already converted (a .mpg next to the source) is skipped, so the tool can
-  be re-run safely.
-* Keysound conversion writes .ogg next to the .wav; the player prefers .ogg, so
-  the original can be deleted.
-* Images larger than "max width" are scaled down; BMP and TGA are always turned
-  into PNG.
+* Video that already has a converted .mpg beside it is skipped, so the tool can be
+  re-run safely.
+* Keysound conversion writes .ogg next to the .wav; the original can be deleted.
+* Repair rewrites the .mpg itself and keeps the name, so charts keep working.
