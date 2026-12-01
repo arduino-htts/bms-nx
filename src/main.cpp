@@ -61,7 +61,7 @@ const char* kChartsRoot = "BMS";
 
 // Actions performed while the screen is black, so the switch itself is unseen.
 enum PendingAction { kActionNone = 0, kActionOpenChart = 1, kActionBackToList = 2,
-                     kActionReloadJacket = 3 };
+                     kActionReloadJacket = 3, kActionBeginLoad = 4 };
 
 enum class Screen { List, Info, Play, Keys, Loading, Result, Scanning, Skins };
 
@@ -175,7 +175,9 @@ struct App {
     int skinCursor = 0;
     bga::Player bgaPlayer;
     bga::Player menuBga;            // fallback clip behind the song list
-    SDL_Texture* jacket = nullptr;  // stagefile of the highlighted song
+    SDL_Texture* jacket = nullptr;      // stagefile of the highlighted song
+    SDL_Texture* jacketPrev = nullptr;  // the one it is replacing, during a cross-fade
+    double jacketFadeStart = 0.0;
     std::string jacketPath;
     int jacketSong = -1;   // which song the jacket was loaded for
     double listScroll = 0.0;        // animated scroll position, in rows
@@ -473,12 +475,10 @@ void renderKeys(App& app) {
 
 // Loads the jacket of whichever song is highlighted; parses one chart and only
 // when the selection actually moves.
+double nowMs();
+void beginLoad(App& app);
+
 void updateListArtwork(App& app) {
-    // While the screen is fading out for a song change, keep the old artwork: the
-    // switch happens in applyPending(), at full black.
-    if (app.transition.action == kActionReloadJacket &&
-        app.transition.phase != App::Transition::Phase::None)
-        return;
     // Parsing a chart to find #STAGEFILE is not free, so only do it when the
     // selection actually moves; doing it per frame was why this screen felt
     // heavier than the detail screen.
@@ -495,10 +495,16 @@ void updateListArtwork(App& app) {
     }
     if (wanted == app.jacketPath) return;
 
-    if (app.jacket) {
-        SDL_DestroyTexture(app.jacket);
-        app.jacket = nullptr;
+    // Keep the outgoing artwork for a moment so the two can cross-fade; the song
+    // list blends between jackets instead of cutting or going through black.
+    if (app.jacketPrev) {
+        SDL_DestroyTexture(app.jacketPrev);
+        app.jacketPrev = nullptr;
     }
+    app.jacketPrev = app.jacket;
+    app.jacket = nullptr;
+    app.jacketFadeStart = nowMs();
+
     app.jacketPath = wanted;
     if (!wanted.empty()) app.jacket = skin::loadImage(app.renderer, wanted);
 }
@@ -600,7 +606,7 @@ void logLine(const char* fmt, ...) {
     }
 }
 
-constexpr const char* kSkinVersion = "19";
+constexpr const char* kSkinVersion = "20";
 
 // Copies the bundled skin to the SD card before anything reads it, otherwise the
 // first launch after a skin update loads the previous copy (and its sound paths,
@@ -797,6 +803,7 @@ void applyPending(App& app) {
         case kActionOpenChart: openChart(app); break;
         case kActionBackToList: app.screen = Screen::List; break;
         case kActionReloadJacket: app.jacketSong = -1; break;  // reload at black
+        case kActionBeginLoad: beginLoad(app); break;
         default: break;
     }
     t.action = kActionNone;
@@ -934,11 +941,28 @@ void renderList(App& app) {
     else
         bga::drawCover(app.menuBga, 0, 0, kWidth, kHeight);
 
-    // 2. the highlighted song's jacket, full screen. The gradient bands that used
-    // to soften its edges cost dozens of blended fills per frame and made this
-    // screen noticeably choppier than the detail screen.
-    if (app.jacket)
-        skin::draw(app.renderer, app.jacket, skin::Rect{0, 0, kWidth, kHeight});
+    // 2. the highlighted song's jacket, full screen, cross-fading when the
+    // selection moves: the old artwork stays underneath while the new one fades
+    // in over it.
+    constexpr double kJacketFadeMs = 160.0;
+    if (app.jacketPrev) {
+        const double age = nowMs() - app.jacketFadeStart;
+        if (age >= kJacketFadeMs) {
+            SDL_DestroyTexture(app.jacketPrev);
+            app.jacketPrev = nullptr;
+        } else {
+            skin::draw(app.renderer, app.jacketPrev, skin::Rect{0, 0, kWidth, kHeight});
+        }
+    }
+    if (app.jacket) {
+        Uint8 alpha = 255;
+        if (app.jacketPrev) {
+            const double k = std::min(1.0, (nowMs() - app.jacketFadeStart) / kJacketFadeMs);
+            alpha = static_cast<Uint8>(255.0 * k);
+        }
+        skin::draw(app.renderer, app.jacket, skin::Rect{0, 0, kWidth, kHeight}, 255, 255, 255,
+                   alpha);
+    }
 
     // 3. list panel artwork.
     if (app.skin.loaded && app.skin.selectSong)
@@ -1434,8 +1458,7 @@ void stepLoad(App& app) {
     app.play = std::move(s);
     app.playValid = true;
     bga::load(app.bgaPlayer, app.play.chart);  // restart the BGA clock for the song
-    app.screen = Screen::Play;
-    fadeIn(app);
+    startBlackFade(app, static_cast<int>(Screen::Play), kActionNone);
 }
 
 void renderLoading(App& app) {
@@ -2256,14 +2279,16 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
         return;
     }
     if (app.screen == Screen::Info) {
-        if (key == SDLK_RETURN || key == SDLK_SPACE) beginLoad(app);
+        if (key == SDLK_RETURN || key == SDLK_SPACE)
+            startBlackFade(app, -1, kActionBeginLoad);
         else if (key == SDLK_y) app.preAutoplay = !app.preAutoplay;
         else if (key == SDLK_LEFT) app.speedIdx = (app.speedIdx + 4) % 5;
         else if (key == SDLK_RIGHT) app.speedIdx = (app.speedIdx + 1) % 5;
         else if (key == SDLK_r) app.randomMode = (app.randomMode + 1) % 10;
         else if (key == SDLK_g) app.gaugeMode = (app.gaugeMode + 1) % 4;
         else if (key == SDLK_a) app.assistLine = !app.assistLine;
-        else if (key == SDLK_b || key == SDLK_BACKSPACE) app.screen = Screen::List;
+        else if (key == SDLK_b || key == SDLK_BACKSPACE)
+            startBlackFade(app, static_cast<int>(Screen::List), kActionNone);
         return;
     }
     if (app.screen == Screen::Result) {
@@ -2278,7 +2303,7 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
         } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
             if (count > 0) applySkin(app, app.skinNames[static_cast<size_t>(app.skinCursor)]);
         } else if (key == SDLK_b || key == SDLK_BACKSPACE) {
-            app.screen = Screen::List;
+            startBlackFade(app, static_cast<int>(Screen::List), kActionNone);
         }
         return;
     }
@@ -2286,12 +2311,10 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
         if (!app.songs.empty()) {
             app.songCursor = (app.songCursor + static_cast<int>(app.songs.size()) - 1) %
                              static_cast<int>(app.songs.size());
-            startBlackFade(app, -1, kActionReloadJacket);
         }
     } else if (key == SDLK_DOWN) {
         if (!app.songs.empty()) {
             app.songCursor = (app.songCursor + 1) % static_cast<int>(app.songs.size());
-            startBlackFade(app, -1, kActionReloadJacket);
         }
     } else if (key == SDLK_y) {
         app.assistLine = !app.assistLine;
@@ -2387,7 +2410,7 @@ void handlePadButton(App& app, Uint8 button) {
         const bms::Song* song = currentSong(app);
         const int charts = song ? static_cast<int>(song->charts.size()) : 0;
         if (button == g_menu.confirm) {
-            beginLoad(app);
+            startBlackFade(app, -1, kActionBeginLoad);
         } else if (button == SDL_CONTROLLER_BUTTON_DPAD_UP && charts > 0) {
             app.chartCursor = (app.chartCursor + charts - 1) % charts;
             openChart(app);
@@ -2432,22 +2455,20 @@ void handlePadButton(App& app, Uint8 button) {
         if (!app.songs.empty()) {
             app.songCursor = (app.songCursor + static_cast<int>(app.songs.size()) - 1) %
                              static_cast<int>(app.songs.size());
-            startBlackFade(app, -1, kActionReloadJacket);
         }
     } else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
         if (!app.songs.empty()) {
             app.songCursor = (app.songCursor + 1) % static_cast<int>(app.songs.size());
-            startBlackFade(app, -1, kActionReloadJacket);
         }
     } else if (button == g_menu.assist) {
         app.assistLine = !app.assistLine;
     } else if (button == SDL_CONTROLLER_BUTTON_START) {
         // Plus opens the skin picker.
         refreshSkinNames(app);
-        app.screen = Screen::Skins;
+        startBlackFade(app, static_cast<int>(Screen::Skins), kActionNone);
     } else if (button == SDL_CONTROLLER_BUTTON_BACK) {
         // Minus opens the key configuration.
-        app.screen = Screen::Keys;
+        startBlackFade(app, static_cast<int>(Screen::Keys), kActionNone);
     } else if (button == g_menu.keyConfig) {
         app.screen = Screen::Keys;
     } else if (button == g_menu.confirm || button == SDL_CONTROLLER_BUTTON_A) {
