@@ -301,28 +301,34 @@ namespace BmsOptimizer
             _deleteOriginals.SetBounds(12, 220, 420, 22);
             Controls.Add(_deleteOriginals);
 
+            Button oneClick = new Button();
+            oneClick.Text = "One-click BGA: 25 fps, 480p, MPEG-1, no audio, delete sources";
+            oneClick.SetBounds(12, 212, 470, 32);
+            oneClick.Click += delegate { OneClickBga(); };
+            Controls.Add(oneClick);
+
             _start.Text = "Start";
-            _start.SetBounds(12, 250, 96, 30);
+            _start.SetBounds(12, 252, 96, 30);
             _start.Click += delegate { StartWork(); };
             Controls.Add(_start);
 
             _stop.Text = "Stop";
-            _stop.SetBounds(116, 250, 96, 30);
+            _stop.SetBounds(116, 252, 96, 30);
             _stop.Enabled = false;
             _stop.Click += delegate { _cancel = true; };
             Controls.Add(_stop);
 
-            _progress.SetBounds(224, 254, 690, 22);
+            _progress.SetBounds(224, 256, 690, 22);
             Controls.Add(_progress);
 
             _status.Text = "Pick a folder, then Start.";
-            _status.SetBounds(12, 288, 900, 20);
+            _status.SetBounds(12, 290, 900, 20);
             Controls.Add(_status);
 
             _log.Multiline = true;
             _log.ScrollBars = ScrollBars.Vertical;
             _log.ReadOnly = true;
-            _log.SetBounds(12, 312, 902, 300);
+            _log.SetBounds(12, 316, 902, 296);
             _log.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             _log.BackColor = Color.FromArgb(16, 18, 24);
             _log.ForeColor = Color.Gainsboro;
