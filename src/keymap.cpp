@@ -12,6 +12,8 @@ const int kLayoutList[kLayouts] = {5, 7, 9};
 namespace {
 
 // SDL_SCANCODE_* numbers, so the file stays meaningful without SDL headers.
+constexpr int kScancodeG = 10;
+constexpr int kScancodeB = 5;
 constexpr int kScancodeZ = 29;
 constexpr int kScancodeS = 22;
 constexpr int kScancodeX = 27;
@@ -95,7 +97,7 @@ void addAxisTo(Set& set, int lane, int axis, int dir) {
 }
 
 // Every layout starts from the same pad layout; players then specialise each.
-void fillDefaults(Set& set) {
+void fillDefaults(Set& set, int layout) {
     clear(set);
     addKeyTo(set, 0, kScancodeLShift);
     addKeyTo(set, 0, kScancodeRShift);
@@ -132,6 +134,25 @@ void fillDefaults(Set& set) {
     addButtonTo(set, 8, kBtnLeftStick);
 
     addAxisTo(set, 0, 0, -1);
+
+    // Nine key (pop'n) charts use no scratch: lanes 1..9 are the nine keys, so
+    // they get a home row of letters and every face button.
+    if (layout == 9) {
+        clear(set);
+        static const int kNineKeys[9] = {kScancodeZ, kScancodeS, kScancodeX, kScancodeD, kScancodeC,
+                                         kScancodeF, kScancodeV, kScancodeG, kScancodeB};
+        for (int i = 0; i < 9; i++) addKeyTo(set, i + 1, kNineKeys[i]);
+
+        addButtonTo(set, 1, kBtnA);
+        addButtonTo(set, 2, kBtnB);
+        addButtonTo(set, 3, kBtnX);
+        addButtonTo(set, 4, kBtnY);
+        addButtonTo(set, 5, kBtnLeftShoulder);
+        addButtonTo(set, 6, kBtnRightShoulder);
+        addButtonTo(set, 7, kBtnLeftStick);
+        addButtonTo(set, 8, kBtnRightStick);
+        addButtonTo(set, 9, kBtnDpadRight);
+    }
 }
 
 }  // namespace
@@ -139,19 +160,22 @@ void fillDefaults(Set& set) {
 int layoutIndexOf(int layout) {
     for (int i = 0; i < kLayouts; i++)
         if (kLayoutList[i] == layout) return i;
-    return 1;
+    return -1;  // a layout this build no longer has
 }
 
 int layoutOf(const Map& map) { return kLayoutList[map.active]; }
 
-void setLayout(Map& map, int layout) { map.active = layoutIndexOf(layout); }
+void setLayout(Map& map, int layout) {
+    const int index = layoutIndexOf(layout);
+    if (index >= 0) map.active = index;
+}
 
 const Set& activeSet(const Map& map) { return map.sets[map.active]; }
 Set& activeSet(Map& map) { return map.sets[map.active]; }
 
 Map defaults() {
     Map m;
-    for (int i = 0; i < kLayouts; i++) fillDefaults(m.sets[i]);
+    for (int i = 0; i < kLayouts; i++) fillDefaults(m.sets[i], kLayoutList[i]);
     m.active = 1;
     m.padLabels = 1;
     return m;
@@ -203,8 +227,13 @@ bool load(const std::string& path, Map& out, std::string& error) {
         if (token == "active") {
             int v = 7;
             ss >> v;
-            m.active = layoutIndexOf(v);
-            section = m.active;
+            const int index = layoutIndexOf(v);
+            if (index >= 0) {
+                m.active = index;
+                section = index;
+            } else {
+                section = -1;
+            }
             continue;
         }
         if (token.size() > 2 && token.front() == '[' && token.back() == ']') {
@@ -217,6 +246,8 @@ bool load(const std::string& path, Map& out, std::string& error) {
         if (token == "lane") ss >> lane;
         else lane = std::atoi(token.c_str());
         if (lane < 0 || lane >= kLanes) continue;
+        // Lines belonging to a layout this build dropped are read and ignored.
+        if (section < 0 || section >= kLayouts) continue;
 
         Set& set = m.sets[section];
         set.keyCount[lane] = 0;

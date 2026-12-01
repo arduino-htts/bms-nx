@@ -1545,6 +1545,7 @@ void stepLoad(App& app) {
             s.laneHidden[6] = true;
             s.laneHidden[7] = true;
             s.laneCount = 6;
+            keymap::setLayout(app.keys, 5);
         }
         s.laneAuto[0] = true;
         s.laneHidden[0] = true;
@@ -1557,6 +1558,9 @@ void stepLoad(App& app) {
         s.laneHidden[6] = true;
         s.laneHidden[7] = true;
         s.laneCount = 6;
+        // The bindings follow the interface, not the chart: five keys must use
+        // the five key set even though the chart is a seven key one.
+        keymap::setLayout(app.keys, 5);
     }
 
     logLine("play: %d keysounds loaded, %d failed, %d unique files, %.1f ms",
@@ -2567,11 +2571,14 @@ void handlePadButton(App& app, Uint8 button) {
             app.listenButton = false;
             app.listenAxis = true;
         } else if (button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
-            const int order[4] = {5, 7, 10, 14};
+            // Walk the layouts the build actually supports (5, 7, 9). The old
+            // fixed list still mentioned 10 and 14 keys, so the cycle landed on
+            // layouts that no longer exist.
+            const int current = keymap::layoutOf(app.keys);
             int idx = 0;
-            for (int i = 0; i < 4; i++)
-                if (order[i] == keymap::layoutOf(app.keys)) idx = i;
-            const int next = order[(idx + 1) % 4];
+            for (int i = 0; i < keymap::kLayouts; i++)
+                if (keymap::kLayoutList[i] == current) idx = i;
+            const int next = keymap::kLayoutList[(idx + 1) % keymap::kLayouts];
             keymap::setLayout(app.keys, next);
             app.keyCursor = 0;
             saveKeymap(app);
