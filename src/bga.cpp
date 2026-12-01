@@ -326,6 +326,13 @@ void pumpVideo(Player& player, double nowMs) {
     SDL_UpdateTexture(player.videoTexture, nullptr, player.videoPixels, player.videoWidth * 4);
 }
 
+// When a movie starts and from which chart position, which is what a sync
+// question comes down to.
+void logVideoStart(const char* path, double chartMs, double startMs) {
+    std::printf("bga: video %s start=%.0f chart=%.0f lag=%.0f\n", path, startMs, chartMs,
+                chartMs - startMs);
+}
+
 SDL_Texture* textureFor(Player& player, int bmp, double nowMs) {
     if (!player.chart || bmp <= 0) return nullptr;
     const size_t index = static_cast<size_t>(bmp);
@@ -368,8 +375,11 @@ SDL_Texture* textureFor(Player& player, int bmp, double nowMs) {
             // alignment starts it where the event fired, shifted by the offset.
             const double startMs = (player.syncMode == 1) ? (nowMs - player.offsetMs)
                                                           : player.offsetMs;
-            if (!startVideo(player, path, startMs))
+            if (startVideo(player, path, startMs)) {
+                logVideoStart(path.c_str(), nowMs, startMs);
+            } else {
                 std::printf("bga: cannot decode %s\n", path.c_str());
+            }
         }
         return nullptr;  // drawn from videoTexture
     }
