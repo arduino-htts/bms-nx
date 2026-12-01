@@ -96,6 +96,9 @@ struct Skin {
     // Textures (nullptr = not provided)
     SDL_Texture* panel = nullptr;
     SDL_Texture* judgeLine = nullptr;  // drawn along the judgement position
+    // Shown on the song list and the difficulty page to say whether the BGA is on.
+    SDL_Texture* bgaOn = nullptr;
+    SDL_Texture* bgaOff = nullptr;
     SDL_Texture* fadeTex = nullptr;    // note mask just above the judge line
     SDL_Texture* gateTop = nullptr;    // transition shutters, top half and bottom half
     SDL_Texture* gateBottom = nullptr;
@@ -160,6 +163,12 @@ int fieldLeft(const Skin& skin, int laneBase);
 // Draws a texture scaled into `dst`, tinted. No-op when `tex` is null.
 void draw(SDL_Renderer* r, SDL_Texture* tex, Rect dst, unsigned char cr = 255, unsigned char cg = 255,
           unsigned char cb = 255, unsigned char ca = 255);
+
+// Draws part of a texture (a source rectangle) into `dst`. Used to slice a note
+// into the pieces a long note body is assembled from.
+void drawPart(SDL_Renderer* r, SDL_Texture* tex, Rect src, Rect dst,
+              unsigned char cr = 255, unsigned char cg = 255, unsigned char cb = 255,
+              unsigned char ca = 255);
 
 // Draws one frame of a horizontal sprite sheet.
 // Same as draw() but mirrored vertically, used by the top-anchored fog masks.

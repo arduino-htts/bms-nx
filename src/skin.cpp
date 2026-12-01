@@ -347,6 +347,21 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
             out.resultRank = loadTexture(renderer, guess);
         }
     }
+    // The two full screen plates that show the BGA state.
+    if (!out.bgaOn) {
+        const std::string guess = dir + "/bga_on.png";
+        if (FILE* f = std::fopen(guess.c_str(), "rb")) {
+            std::fclose(f);
+            out.bgaOn = loadTexture(renderer, guess);
+        }
+    }
+    if (!out.bgaOff) {
+        const std::string guess = dir + "/bga_off.png";
+        if (FILE* f = std::fopen(guess.c_str(), "rb")) {
+            std::fclose(f);
+            out.bgaOff = loadTexture(renderer, guess);
+        }
+    }
     if (!out.resultBg) out.resultBg = out.menuBg;
     out.fadeTex = loadNamed("textures.fade");
     if (!out.fadeTex) {
@@ -575,6 +590,18 @@ void drawFlipped(SDL_Renderer* r, SDL_Texture* tex, Rect dst) {
     if (!r || !tex || dst.w <= 0 || dst.h <= 0) return;
     SDL_Rect out{dst.x, dst.y, dst.w, dst.h};
     SDL_RenderCopyEx(r, tex, nullptr, &out, 0.0, nullptr, SDL_FLIP_VERTICAL);
+}
+
+void drawPart(SDL_Renderer* r, SDL_Texture* tex, Rect src, Rect dst,
+              unsigned char cr, unsigned char cg, unsigned char cb, unsigned char ca) {
+    if (!tex) return;
+    SDL_SetTextureColorMod(tex, cr, cg, cb);
+    SDL_SetTextureAlphaMod(tex, ca);
+    SDL_Rect from{src.x, src.y, src.w, src.h};
+    SDL_Rect to{dst.x, dst.y, dst.w, dst.h};
+    SDL_RenderCopy(r, tex, &from, &to);
+    SDL_SetTextureColorMod(tex, 255, 255, 255);
+    SDL_SetTextureAlphaMod(tex, 255);
 }
 
 void drawFrame(SDL_Renderer* r, SDL_Texture* tex, int frame, int frames, Rect dst,

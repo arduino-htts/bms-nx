@@ -668,7 +668,7 @@ void logLine(const char* fmt, ...) {
     }
 }
 
-constexpr const char* kSkinVersion = "25";
+constexpr const char* kSkinVersion = "26";
 
 // Copies the bundled skin to the SD card before anything reads it, otherwise the
 // first launch after a skin update loads the previous copy (and its sound paths,
@@ -1326,6 +1326,12 @@ void renderInfo(App& app) {
     drawScrollBar(app, app.chartCursor, static_cast<int>(app.folderRows.size()));
 
     // 7. frame on top
+    // The skin's own plates announce the BGA state on the list and on the detail
+    // page; they are exactly the size of the screen.
+    if (app.skin.loaded && (app.skin.bgaOn || app.skin.bgaOff))
+        skin::draw(app.renderer, app.bgaEnabled ? app.skin.bgaOn : app.skin.bgaOff,
+                   skin::Rect{0, 0, kWidth, kHeight});
+
     if (app.skin.loaded && app.skin.selectFrame)
         skin::draw(app.renderer, app.skin.selectFrame, skin::Rect{0, 0, kWidth, kHeight});
     else
@@ -2362,6 +2368,33 @@ void drawField(App& app, int left, int laneBase, double nowMs) {
         const int y = judgeY - static_cast<int>(travel * pixelsPerMs) - noteH / 2;
         if (y < laneY || y > judgeY + 8) continue;
 
+        // A long note is the note art cut into three: the top and bottom pieces
+        // are drawn at their natural size at the tail and the head, while the
+        // single row between them is stretched to whatever length the note has.
+        if (textured && sk.note[slot] && n.longNote && n.endMs > n.timeMs + 1.0) {
+            int tw = 0;
+            int th = 0;
+            SDL_QueryTexture(sk.note[slot], nullptr, nullptr, &tw, &th);
+            if (tw > 0 && th > 2) {
+                const double tailTravel = scrollTimeAt(p, n.endMs) - scrollTimeAt(p, nowMs);
+                const int yTail = judgeY - static_cast<int>(tailTravel * pixelsPerMs) - noteH / 2;
+                const int topH = std::max(1, noteH / 2);
+                const int bottomH = std::max(1, noteH - topH);
+                const int bodyTop = std::min(yTail + topH, y - bottomH);
+                if (bodyTop > yTail + topH) {
+                    skin::drawPart(app.renderer, sk.note[slot],
+                                   skin::Rect{0, th / 2, tw, 1},
+                                   skin::Rect{nx, yTail + topH, w, bodyTop - (yTail + topH)});
+                }
+                skin::drawPart(app.renderer, sk.note[slot],
+                               skin::Rect{0, 0, tw, th / 2},
+                               skin::Rect{nx, yTail, w, topH});
+                skin::drawPart(app.renderer, sk.note[slot],
+                               skin::Rect{0, th / 2 + 1, tw, th - th / 2 - 1},
+                               skin::Rect{nx, y - bottomH, w, bottomH});
+            }
+        }
+
         if (textured && sk.note[slot]) {
             if (sk.glow && app.assistLine)
                 skin::draw(app.renderer, sk.glow, skin::Rect{nx - w / 2, y - noteH, w * 2,
@@ -2757,6 +2790,10 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
         return;
     }
     if (app.screen == Screen::Info) {
+        if (key == SDLK_v) {
+            toggleBga(app);
+            return;
+        }
         if (key == SDLK_RETURN || key == SDLK_SPACE)
             startBlackFade(app, -1, kActionBeginLoad);
         else if (key == SDLK_y) cycleAutoMode(app);
@@ -2838,6 +2875,11 @@ void handlePadButton(App& app, Uint8 button) {
             app.play.laneHeldByAxis[lane] = false;
         }
         pressLane(app, lane);
+        return;
+    }
+    if ((app.screen == Screen::List || app.screen == Screen::Info) &&
+        button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
+        toggleBga(app);
         return;
     }
     if (app.screen == Screen::Keys) {
