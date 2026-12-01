@@ -1866,13 +1866,15 @@ double scrollTimeAt(const PlaySession& p, double timeMs) {
     return cum + (timeMs - last) * factor;
 }
 
-void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) {
+void drawField(App& app, int left, int laneBase, double nowMs) {
     const skin::Skin& sk = app.skin;
     const bool textured = sk.loaded;
     const int judgeY = textured ? sk.judgeY : kJudgeLineY;
     const int laneY = textured ? sk.laneY : 0;
     const int laneH = textured ? sk.laneH : judgeY;
     const double pixelsPerMs = kPixelsPerMs * speedFactor(app);
+    // Distance the lane covers, expressed in scroll milliseconds.
+    const double maxTravel = static_cast<double>(judgeY - laneY) / pixelsPerMs;
     const int lanes = laneCountOf(app);
     const int keys = lanes - 1;
 
@@ -1991,7 +1993,12 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         const bms::Note& n = p.chart.notes[idx];
         if (n.lane < laneBase || n.lane >= laneBase + lanes) continue;
         const double delta = n.timeMs - nowMs;
-        if (delta > windowMs) break;  // notes are sorted by time
+        // Cull in scroll space, not in time: with a scroll change the notes cover
+        // less (or more) distance per millisecond, so a time window would make
+        // them pop in at the wrong height. This keeps the spawn line fixed at the
+        // top of the lane whatever the scroll multiplier is.
+        const double travel = scrollTimeAt(p, n.timeMs) - scrollTimeAt(p, nowMs);
+        if (travel > maxTravel) break;  // notes are sorted by time
         if (delta < -200.0) continue;
         if (p.judged.size() == p.chart.notes.size() && p.judged[idx]) continue;
 
@@ -2004,7 +2011,6 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         const int w = laneWidth - 8;  // small border gap around the note
         const int noteH = textured ? sk.noteHeight : 18;
         const int nx = x + (laneWidth - w) / 2;
-        const double travel = scrollTimeAt(p, n.timeMs) - scrollTimeAt(p, p.nowMs);
         const int y = judgeY - static_cast<int>(travel * pixelsPerMs) - noteH / 2;
         if (y < laneY || y > judgeY + 8) continue;
 
@@ -2279,20 +2285,18 @@ void renderPlay(App& app) {
         }
 
     const int judgeY = app.skin.loaded ? app.skin.judgeY : kJudgeLineY;
-    const int laneY = app.skin.loaded ? app.skin.laneY : 72;
-    const double windowMs = static_cast<double>(judgeY - laneY) / (kPixelsPerMs * speedFactor(app));
     if (!p.error.empty()) {
         font::drawText(app.renderer, 40, 200, 2, "PLAYBACK ERROR", 255, 120, 120);
         font::drawText(app.renderer, 40, 250, 1, p.error, 255, 170, 170);
     } else if (doublePlay) {
-        drawField(app, kFieldMargin, 0, p.nowMs, windowMs);
-        drawField(app, kWidth - kFieldWidth - kFieldMargin, 8, p.nowMs, windowMs);
+        drawField(app, kFieldMargin, 0, p.nowMs);
+        drawField(app, kWidth - kFieldWidth - kFieldMargin, 8, p.nowMs);
     } else {
         int left = (kWidth - kFieldWidth) / 2;
         if (app.skin.loaded) left = skin::fieldLeft(app.skin, 0);
         else if (app.fieldPos == 0) left = kFieldMargin;
         else if (app.fieldPos == 2) left = kWidth - kFieldWidth - kFieldMargin;
-        drawField(app, left, 0, p.nowMs, windowMs);
+        drawField(app, left, 0, p.nowMs);
     }
 
     const int hudY = judgeY;
