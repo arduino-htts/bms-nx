@@ -22,7 +22,7 @@ namespace keymap {
 
 constexpr int kLanes = 16;
 constexpr int kMaxPerLane = 6;  // any mix of keys / buttons / stick directions
-constexpr int kLayouts = 4;     // 5, 7, 10 and 14 keys
+constexpr int kLayouts = 2;     // 5, 7, 10 and 14 keys
 constexpr int kNoKey = 0;
 constexpr int kNoButton = -1;
 

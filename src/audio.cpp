@@ -124,7 +124,9 @@ bool init() {
     want.freq = wav::kSampleRate;
     want.format = AUDIO_S16SYS;
     want.channels = 2;
-    want.samples = 1024;
+    // 512 frames is about 11 ms at 48 kHz: short enough that a triggered
+    // key sound lands where the player expects it.
+    want.samples = 512;
     want.callback = callback;
     want.userdata = nullptr;
 

@@ -431,7 +431,6 @@ void renderKeys(App& app) {
     int rows = keymap::kLanes;
     if (layout == 5) rows = 6;        // scratch + 5 keys
     else if (layout == 7) rows = 8;   // scratch + 7 keys
-    else if (layout == 10) rows = 10;
     for (int i = 0; i < rows; i++) {
         const int y = 116 + i * 30;
         if (i == app.keyCursor) drawRect(app.renderer, 8, y - 4, kWidth - 16, 28, 40, 70, 120, 220);
@@ -479,7 +478,8 @@ void renderKeys(App& app) {
                    std::string("PAD ORDER: ") + (app.keys.padLabels ? "LABELS (A ON RIGHT)"
                                                                    : "POSITIONAL (BOTTOM FIRST)"),
                    200, 210, 240);
-    drawFooter(app, "A: KEY  Y: PAD  RB: STICK  LB: LAYOUT  B: ORDER  X: CLEAR  START: SAVE");
+    drawFooter(app,
+               "A: Order   B: Keyboard   X: Controller   Y: Clear   +: Save   L: Layout");
 }
 
 // Loads the jacket of whichever song is highlighted; parses one chart and only
@@ -615,7 +615,7 @@ void logLine(const char* fmt, ...) {
     }
 }
 
-constexpr const char* kSkinVersion = "21";
+constexpr const char* kSkinVersion = "22";
 
 // Copies the bundled skin to the SD card before anything reads it, otherwise the
 // first launch after a skin update loads the previous copy (and its sound paths,
@@ -1783,12 +1783,16 @@ void updatePlay(App& app) {
         while (cursor < list.size()) {
             const size_t index = list[cursor];
             const bms::Note& n = p.chart.notes[index];
-            if (p.nowMs < n.timeMs + g_windows.bad) break;
+            const bool automatic = p.autoplay || p.laneAuto[lane];
+            // Automatic lanes sound the key a touch early, so the frame the
+            // judgement happens on does not push the note audibly late. Manual
+            // lanes still wait for the miss window to close.
+            const double fireAt = automatic ? n.timeMs - 8.0 : n.timeMs + g_windows.bad;
+            if (p.nowMs < fireAt) break;
             if (p.judged[index]) {
                 cursor++;
                 continue;
             }
-            const bool automatic = p.autoplay || p.laneAuto[lane];
             if (automatic) applyJudge(app, index, judge::Result::Perfect, true, !p.laneAuto[lane]);
             else applyJudge(app, index, judge::Result::Poor, false);
             cursor++;
