@@ -149,22 +149,25 @@ namespace BmsOptimizer
         public MainForm()
         {
             Text = "bms-nx library optimizer";
-            Width = 940;
-            Height = 700;
-            MinimumSize = new Size(820, 600);
+            Width = 960;
+            Height = 740;
+            MinimumSize = new Size(860, 700);
             StartPosition = FormStartPosition.CenterScreen;
 
+            // ---- folder ----------------------------------------------------
             Label lblRoot = new Label();
             lblRoot.Text = "BMS folder";
-            lblRoot.SetBounds(12, 14, 80, 20);
+            lblRoot.SetBounds(12, 15, 80, 20);
             Controls.Add(lblRoot);
 
-            _root.SetBounds(96, 11, 700, 23);
+            _root.SetBounds(96, 12, 700, 23);
+            _root.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(_root);
 
             Button browseRoot = new Button();
             browseRoot.Text = "...";
-            browseRoot.SetBounds(804, 10, 34, 24);
+            browseRoot.SetBounds(804, 11, 34, 24);
+            browseRoot.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             browseRoot.Click += delegate
             {
                 FolderBrowserDialog dialog = new FolderBrowserDialog();
@@ -173,22 +176,23 @@ namespace BmsOptimizer
             };
             Controls.Add(browseRoot);
 
+            // ---- video -----------------------------------------------------
             GroupBox videoGroup = new GroupBox();
             videoGroup.Text = "BGA video -> MPEG-1";
-            videoGroup.SetBounds(12, 44, 452, 96);
+            videoGroup.SetBounds(12, 46, 452, 106);
             Controls.Add(videoGroup);
 
             _bga.Text = "convert";
-            _bga.SetBounds(12, 20, 80, 22);
+            _bga.SetBounds(14, 24, 80, 22);
             _bga.Checked = true;
             videoGroup.Controls.Add(_bga);
 
             Label lblBitrate = new Label();
             lblBitrate.Text = "bitrate (kbps)";
-            lblBitrate.SetBounds(100, 22, 90, 20);
+            lblBitrate.SetBounds(104, 26, 88, 20);
             videoGroup.Controls.Add(lblBitrate);
 
-            _bitrate.SetBounds(192, 20, 64, 22);
+            _bitrate.SetBounds(196, 24, 64, 22);
             _bitrate.Minimum = 200;
             _bitrate.Maximum = 5000;
             _bitrate.Increment = 100;
@@ -197,38 +201,40 @@ namespace BmsOptimizer
 
             Label lblWidth = new Label();
             lblWidth.Text = "max width";
-            lblWidth.SetBounds(272, 22, 70, 20);
+            lblWidth.SetBounds(276, 26, 70, 20);
             videoGroup.Controls.Add(lblWidth);
 
-            _width.SetBounds(344, 20, 64, 22);
+            _width.SetBounds(350, 24, 64, 22);
             _width.Minimum = 256;
             _width.Maximum = 1920;
             _width.Increment = 32;
             _width.Value = 640;
             videoGroup.Controls.Add(_width);
 
-            Label hint = new Label();
-            hint.Text = "Only MPEG-1 is decoded on the console. 640 x 480 at 1200 kbps is a good default.";
-            hint.SetBounds(12, 52, 430, 34);
-            hint.ForeColor = Color.DimGray;
-            videoGroup.Controls.Add(hint);
+            Label videoHint = new Label();
+            videoHint.Text = "Only MPEG-1 is decoded on the console.\n640 x 480 at 1200 kbps is a good default.";
+            videoHint.SetBounds(14, 56, 424, 40);
+            videoHint.ForeColor = Color.DimGray;
+            videoGroup.Controls.Add(videoHint);
 
+            // ---- images ----------------------------------------------------
             GroupBox imageGroup = new GroupBox();
             imageGroup.Text = "Images";
-            imageGroup.SetBounds(474, 44, 440, 96);
+            imageGroup.SetBounds(474, 46, 470, 106);
+            imageGroup.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(imageGroup);
 
             _images.Text = "optimise";
-            _images.SetBounds(12, 20, 80, 22);
+            _images.SetBounds(14, 24, 80, 22);
             _images.Checked = true;
             imageGroup.Controls.Add(_images);
 
             Label lblMaxImage = new Label();
             lblMaxImage.Text = "max width";
-            lblMaxImage.SetBounds(100, 22, 70, 20);
+            lblMaxImage.SetBounds(104, 26, 70, 20);
             imageGroup.Controls.Add(lblMaxImage);
 
-            _maxImage.SetBounds(172, 20, 64, 22);
+            _maxImage.SetBounds(178, 24, 64, 22);
             _maxImage.Minimum = 320;
             _maxImage.Maximum = 4096;
             _maxImage.Increment = 64;
@@ -237,10 +243,10 @@ namespace BmsOptimizer
 
             Label lblJpeg = new Label();
             lblJpeg.Text = "JPEG q";
-            lblJpeg.SetBounds(250, 22, 54, 20);
+            lblJpeg.SetBounds(258, 26, 54, 20);
             imageGroup.Controls.Add(lblJpeg);
 
-            _jpegQuality.SetBounds(306, 20, 54, 22);
+            _jpegQuality.SetBounds(316, 24, 54, 22);
             _jpegQuality.Minimum = 40;
             _jpegQuality.Maximum = 100;
             _jpegQuality.Value = 85;
@@ -248,42 +254,46 @@ namespace BmsOptimizer
 
             Label imageHint = new Label();
             imageHint.Text = "BMP and TGA become PNG; oversized PNG and JPEG are shrunk.";
-            imageHint.SetBounds(12, 52, 420, 34);
+            imageHint.SetBounds(14, 56, 440, 40);
             imageHint.ForeColor = Color.DimGray;
             imageGroup.Controls.Add(imageHint);
 
+            // ---- keysounds -------------------------------------------------
             GroupBox audioGroup = new GroupBox();
             audioGroup.Text = "Keysounds";
-            audioGroup.SetBounds(12, 146, 452, 66);
+            audioGroup.SetBounds(12, 160, 452, 74);
             Controls.Add(audioGroup);
 
             _audio.Text = "WAV -> OGG";
-            _audio.SetBounds(12, 24, 120, 22);
+            _audio.SetBounds(14, 26, 120, 22);
             _audio.Checked = true;
             audioGroup.Controls.Add(_audio);
 
             Label lblOgg = new Label();
             lblOgg.Text = "quality (0-10)";
-            lblOgg.SetBounds(150, 26, 96, 20);
+            lblOgg.SetBounds(150, 28, 96, 20);
             audioGroup.Controls.Add(lblOgg);
 
-            _oggQuality.SetBounds(248, 24, 54, 22);
+            _oggQuality.SetBounds(250, 26, 54, 22);
             _oggQuality.Minimum = 0;
             _oggQuality.Maximum = 10;
             _oggQuality.Value = 3;
             audioGroup.Controls.Add(_oggQuality);
 
+            // ---- ffmpeg ----------------------------------------------------
             Label lblFfmpeg = new Label();
             lblFfmpeg.Text = "ffmpeg";
-            lblFfmpeg.SetBounds(474, 150, 50, 20);
+            lblFfmpeg.SetBounds(474, 168, 50, 20);
             Controls.Add(lblFfmpeg);
 
-            _ffmpeg.SetBounds(528, 147, 320, 23);
+            _ffmpeg.SetBounds(528, 165, 382, 23);
+            _ffmpeg.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(_ffmpeg);
 
             Button browseFfmpeg = new Button();
             browseFfmpeg.Text = "...";
-            browseFfmpeg.SetBounds(854, 146, 34, 24);
+            browseFfmpeg.SetBounds(910, 164, 34, 24);
+            browseFfmpeg.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             browseFfmpeg.Click += delegate
             {
                 OpenFileDialog dialog = new OpenFileDialog();
@@ -292,49 +302,55 @@ namespace BmsOptimizer
             };
             Controls.Add(browseFfmpeg);
 
+            // ---- options ---------------------------------------------------
             _fixMpg.Text = "repair existing .mpg files (MPEG-2 or program stream)";
-            _fixMpg.SetBounds(474, 220, 430, 22);
+            _fixMpg.SetBounds(12, 246, 430, 22);
             _fixMpg.Checked = true;
             Controls.Add(_fixMpg);
 
             _deleteOriginals.Text = "delete originals after a successful conversion";
-            _deleteOriginals.SetBounds(12, 220, 420, 22);
+            _deleteOriginals.SetBounds(474, 246, 430, 22);
             Controls.Add(_deleteOriginals);
 
-            Button oneClick = new Button();
-            oneClick.Text = "One-click BGA: 25 fps, 480p, MPEG-1, no audio, delete sources";
-            oneClick.SetBounds(12, 578, 902, 34);
-            oneClick.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
-            oneClick.Click += delegate { OneClickBga(); };
-            Controls.Add(oneClick);
-
+            // ---- actions ---------------------------------------------------
             _start.Text = "Start";
-            _start.SetBounds(12, 252, 96, 30);
+            _start.SetBounds(12, 278, 96, 30);
             _start.Click += delegate { StartWork(); };
             Controls.Add(_start);
 
             _stop.Text = "Stop";
-            _stop.SetBounds(116, 252, 96, 30);
+            _stop.SetBounds(116, 278, 96, 30);
             _stop.Enabled = false;
             _stop.Click += delegate { _cancel = true; };
             Controls.Add(_stop);
 
-            _progress.SetBounds(224, 256, 690, 22);
+            _progress.SetBounds(224, 282, 720, 22);
+            _progress.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(_progress);
 
             _status.Text = "Pick a folder, then Start.";
-            _status.SetBounds(12, 290, 900, 20);
+            _status.SetBounds(12, 318, 932, 20);
+            _status.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(_status);
 
+            // ---- log -------------------------------------------------------
             _log.Multiline = true;
             _log.ScrollBars = ScrollBars.Vertical;
             _log.ReadOnly = true;
-            _log.SetBounds(12, 316, 902, 250);
+            _log.SetBounds(12, 346, 932, 268);
             _log.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             _log.BackColor = Color.FromArgb(16, 18, 24);
             _log.ForeColor = Color.Gainsboro;
             _log.Font = new Font(FontFamily.GenericMonospace, 8.5f);
             Controls.Add(_log);
+
+            // ---- one-click, tucked under the log ---------------------------
+            Button oneClick = new Button();
+            oneClick.Text = "One-click BGA: 25 fps, 480p, MPEG-1, no audio, delete sources";
+            oneClick.SetBounds(12, 626, 932, 36);
+            oneClick.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+            oneClick.Click += delegate { OneClickBga(); };
+            Controls.Add(oneClick);
 
             _ffmpeg.Text = Ffmpeg.Locate();
         }
