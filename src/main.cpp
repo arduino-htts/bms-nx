@@ -117,6 +117,7 @@ struct PlaySession {
     int combo = 0;
     int maxCombo = 0;
     int exScore = 0;
+    double exScoreF = 0.0;  // exact value, so a halved run does not round away
     bool failed = false;   // the gauge emptied during the run
     float gauge = 100.0f;  // 0..100, drawn in the left column of the panel
     // Lanes the chart itself uses: 6 = 5 key + scratch, 8 = 7 key, 16 = DP.
@@ -274,6 +275,7 @@ struct App {
     struct Result {
         std::string title;
         int exScore = 0;
+    double exScoreF = 0.0;  // exact value, so a halved run does not round away
         int counts[5] = {0, 0, 0, 0, 0};
         int maxCombo = 0;
         double accuracy = 0.0;
@@ -1637,7 +1639,13 @@ void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound, boo
     }
 
     p.counts[static_cast<int>(r)]++;
-    p.exScore += judge::exScore(r);
+    // The gauges trade timing and risk against score: easy judges wide but pays
+    // half, hard keeps the normal windows and drains twice as fast for double.
+    double multiplier = 1.0;
+    if (app.gaugeMode == 1) multiplier = 0.5;
+    else if (app.gaugeMode == 2) multiplier = 2.0;
+    p.exScoreF += static_cast<double>(judge::exScore(r)) * multiplier;
+    p.exScore = static_cast<int>(std::lround(p.exScoreF));
     if (judge::breaksCombo(r)) p.combo = 0;
     else {
         p.combo++;
@@ -1720,8 +1728,10 @@ void pressLane(App& app, int lane) {
         }
     }
 
-    if (delta < -g_windows.bad) return;  // too early to count as a hit
-    const judge::Result r = judge::classify(delta, g_windows);
+    // The easy gauge judges with the wider DJMAX style windows.
+    const judge::Windows windows = (app.gaugeMode == 1) ? judge::wideWindows() : g_windows;
+    if (delta < -windows.bad) return;  // too early to count as a hit
+    const judge::Result r = judge::classify(delta, windows);
     if (r == judge::Result::Poor) return;
     applyJudge(app, index, r, false);
 }
@@ -1740,6 +1750,7 @@ void finishPlay(App& app) {
     for (int i = 0; i < 5; i++) app.result.counts[i] = p.counts[i];
     app.result.maxCombo = p.maxCombo;
     app.result.accuracy = 100.0 * static_cast<double>(p.exScore) / (2.0 * static_cast<double>(total));
+    if (app.result.accuracy > 100.0) app.result.accuracy = 100.0;
     app.result.failed = p.failed;
 
     // Persist the best result for this chart (OFF mode never records one).
@@ -1848,7 +1859,8 @@ void updatePlay(App& app) {
             // Automatic lanes sound the key a touch early, so the frame the
             // judgement happens on does not push the note audibly late. Manual
             // lanes still wait for the miss window to close.
-            const double fireAt = automatic ? n.timeMs - 8.0 : n.timeMs + g_windows.bad;
+            const double badWindow = (app.gaugeMode == 1) ? judge::wideWindows().bad : g_windows.bad;
+            const double fireAt = automatic ? n.timeMs - 8.0 : n.timeMs + badWindow;
             if (p.nowMs < fireAt) break;
             if (p.judged[index]) {
                 cursor++;
@@ -2375,10 +2387,10 @@ void renderPlay(App& app) {
     int judgedSoFar = 0;
     for (int i = 0; i < 5; i++) judgedSoFar += p.counts[i];
     const int total = p.chart.scoredNoteCount > 0 ? p.chart.scoredNoteCount : 1;
-    const double accuracy =
-        judgedSoFar > 0 ? 100.0 * static_cast<double>(p.exScore) /
-                              (2.0 * static_cast<double>(judgedSoFar))
-                        : 100.0;
+    double accuracy = judgedSoFar > 0 ? 100.0 * static_cast<double>(p.exScore) /
+                                            (2.0 * static_cast<double>(judgedSoFar))
+                                      : 100.0;
+    if (accuracy > 100.0) accuracy = 100.0;  // the hard gauge scores double
 
     char line[128];
     const int textX = fieldL + 52;  // the panel's info box starts inset

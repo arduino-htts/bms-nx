@@ -16,6 +16,18 @@ struct Windows {
     double bad = 80.0;
 };
 
+// The easy gauge also widens the timing windows, in the spirit of DJMAX
+// Portable: a forgiving MAX band and a hit window over twice as wide as the
+// normal one, so a casual run still reads as playing rather than missing.
+inline Windows wideWindows() {
+    Windows w;
+    w.perfect = 45.0;
+    w.great = 90.0;
+    w.good = 135.0;
+    w.bad = 180.0;
+    return w;
+}
+
 // |deltaMs| is the distance between the key press and the note time.
 inline Result classify(double deltaMs, const Windows& w = {}) {
     const double d = deltaMs < 0 ? -deltaMs : deltaMs;
