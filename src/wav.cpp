@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 
@@ -191,12 +192,28 @@ bool load(const std::string& path, Sample& out, std::string& error) {
     const bool looksOgg = lowered.size() > 4 && lowered.compare(lowered.size() - 4, 4, ".ogg") == 0;
     if (looksOgg) return decodeOgg(path, out, error);
 
-    std::ifstream f(path, std::ios::binary);
-    if (!f) {
+    // One fread of the whole file instead of an istreambuf_iterator walk, which
+    // is called once per keysound and adds up quickly on a chart with hundreds.
+    FILE* file = std::fopen(path.c_str(), "rb");
+    if (!file) {
         error = "cannot open " + path;
         return false;
     }
-    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::vector<uint8_t> bytes;
+    if (std::fseek(file, 0, SEEK_END) == 0) {
+        const long size = std::ftell(file);
+        std::rewind(file);
+        if (size > 0) {
+            bytes.resize(static_cast<size_t>(size));
+            const size_t got = std::fread(bytes.data(), 1, bytes.size(), file);
+            bytes.resize(got);
+        }
+    }
+    std::fclose(file);
+    if (bytes.empty()) {
+        error = "empty file " + path;
+        return false;
+    }
     if (decode(bytes.data(), bytes.size(), out, error)) return true;
     // Unknown extension or a non-RIFF payload: give the ogg decoder a turn.
     std::string oggError;

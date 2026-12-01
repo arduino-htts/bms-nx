@@ -231,6 +231,9 @@ struct App {
         std::vector<size_t> queue;
         size_t cursor = 0;
         bool finished = false;  // the session was built; stop stepping
+        // Charts often point several #WAV ids at the same file; decoding it once
+        // and copying the sample is much cheaper than reading it again.
+        std::map<std::string, size_t> decoded;
         size_t failed = 0;
         double startedMs = 0.0;
         int laneCount = 8;
@@ -1383,17 +1386,24 @@ void cancelLoad(App& app) {
 void stepLoad(App& app) {
     if (app.loader.finished) return;
     App::Loader& l = app.loader;
-    const Uint32 deadline = SDL_GetTicks() + 8;  // keep the frame responsive
+    // 24 ms per frame: the loading screen only needs to stay watchable, and a
+    // bigger slice cuts the total time on charts with hundreds of keysounds.
+    const Uint32 deadline = SDL_GetTicks() + 24;
     while (l.cursor < l.queue.size()) {
         const size_t id = l.queue[l.cursor++];
         const std::string& declared = l.chart.wavPaths[id];
         const std::string path = bms::resolveKeysound(l.chart, declared);
         if (!path.empty()) {
-            std::string err;
-            if (wav::load(path, l.sounds[id], err)) {
-                std::printf("play: keysound %zu loaded\n", id);
+            const auto seen = l.decoded.find(path);
+            if (seen != l.decoded.end()) {
+                l.sounds[id] = l.sounds[seen->second];  // same file, reuse the decode
             } else {
-                l.failed++;
+                std::string err;
+                if (wav::load(path, l.sounds[id], err)) {
+                    l.decoded.emplace(path, id);
+                } else {
+                    l.failed++;
+                }
             }
         } else {
             l.failed++;
@@ -1506,8 +1516,10 @@ void stepLoad(App& app) {
         s.laneCount = 6;
     }
 
-    std::printf("play: %d keysounds loaded, %d failed\n",
-                static_cast<int>(l.queue.size() - l.failed), static_cast<int>(l.failed));
+    logLine("play: %d keysounds loaded, %d failed, %d unique files, %.1f ms",
+            static_cast<int>(l.queue.size() - l.failed), static_cast<int>(l.failed),
+            static_cast<int>(l.decoded.size()),
+            static_cast<double>(SDL_GetTicks()) - l.startedMs);
 
     if (!audio::init()) {
         s.error = "audio device failed to open";
