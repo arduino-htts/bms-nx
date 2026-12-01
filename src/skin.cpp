@@ -355,6 +355,17 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
         }
     }
     {
+        static const char* kLevelNames[6] = {"beginner", "normal", "hyper",
+                                             "another", "insane", "unknown"};
+        for (int i = 0; i < 6; i++) {
+            const std::string path = dir + "/level_" + kLevelNames[i] + ".png";
+            if (FILE* f = std::fopen(path.c_str(), "rb")) {
+                std::fclose(f);
+                out.levelName[i] = loadTexture(renderer, path);
+            }
+        }
+    }
+    {
         static const char* kBadgeNames[3] = {"5key", "7key", "9key"};
         for (int i = 0; i < 3; i++) {
             const std::string path = dir + "/" + kBadgeNames[i] + ".png";
@@ -496,6 +507,7 @@ void unload(Skin& s) {
     drop(s.failText);
     drop(s.recordText);
     for (int i = 0; i < 3; i++) drop(s.modeBadge[i]);
+    for (int i = 0; i < 6; i++) drop(s.levelName[i]);
     drop(s.menuBg);
     drop(s.defBg);
     drop(s.selectSong);

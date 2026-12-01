@@ -129,6 +129,11 @@ struct PlaySession {
     bool laneHeld[bms::kLaneCount] = {false};
     int laneLastWav[bms::kLaneCount] = {0};  // replayed when a lane is pressed empty
 
+    // Lanes that play themselves, and lanes whose notes are not drawn at all.
+    bool laneAuto[bms::kLaneCount] = {false};
+    bool laneHidden[bms::kLaneCount] = {false};
+    int autoOverlay = 0;  // 1 "AUTO PLAY" band, 2 "AUTO" down the scratch lane
+
     // Integrated scroll: distance travelled is the integral of the speed factor,
     // so a SC change bends the note spacing without touching the timing.
     std::vector<double> scrollTimes;
@@ -232,7 +237,10 @@ struct App {
         std::string error;
     } loader;
     bool preAutoplay = false;  // chosen before a run starts
-    bool assistLine = false;   // EZ2 assist line (the note_glow texture)
+    bool assistLine = true;    // EZ2 assist line (the note_glow texture)
+    // 0 off, 1 AUTO (everything plays itself), 2 A-SCR (scratch only),
+    // 3 7to5 (a seven key chart played on the five key layout).
+    int autoMode = 0;
     int fieldPos = 1;          // 0 left, 1 center, 2 right (ignored by a skin)
     std::string keymapPath;
     int keyCursor = 0;      // selected lane in the key config screen
@@ -607,7 +615,7 @@ void logLine(const char* fmt, ...) {
     }
 }
 
-constexpr const char* kSkinVersion = "20";
+constexpr const char* kSkinVersion = "21";
 
 // Copies the bundled skin to the SD card before anything reads it, otherwise the
 // first launch after a skin update loads the previous copy (and its sound paths,
@@ -1163,6 +1171,11 @@ void renderInfo(App& app) {
     Uint8 lr = 235, lg = 240, lb = 255;
     difficultyColor(difficulty, lr, lg, lb);
 
+    const char* autoText = "OFF";
+    if (app.autoMode == 1) autoText = "AUTO";
+    else if (app.autoMode == 2) autoText = "A-SCR";
+    else if (app.autoMode == 3) autoText = "7to5";
+
     const char* effect = effectShortName(app.randomMode);
     const char* gauge = (app.gaugeMode == 1) ? "EZ"
                         : (app.gaugeMode == 2) ? "HD"
@@ -1171,14 +1184,27 @@ void renderInfo(App& app) {
 
     const Slot slots[5] = {
         {66, speedText, 235, 240, 255},
-        {173, app.assistLine ? "ON" : "OFF", 235, 240, 255},
+        {173, autoText, 235, 240, 255},
         {282, effect, 235, 240, 255},
         {389, gauge, 235, 240, 255},
         {496, std::to_string(level), lr, lg, lb},
     };
-    for (const Slot& slot : slots) {
-        font::drawTextAligned(app.renderer, slot.cx, 648, 1, font::Align::Center, slot.text, slot.r,
-                              slot.g, slot.b);
+    for (int i = 0; i < 5; i++) {
+        const Slot& slot = slots[i];
+        // The fifth box shows the difficulty name instead of a caption; the level
+        // number still goes in the box body.
+        if (i == 4 && app.skin.loaded) {
+            const int nameIndex = (difficulty >= 1 && difficulty <= 5) ? difficulty - 1 : 5;
+            if (SDL_Texture* tex = app.skin.levelName[nameIndex]) {
+                int tw = 0, th = 0;
+                SDL_QueryTexture(tex, nullptr, nullptr, &tw, &th);
+                if (tw > 0 && th > 0)
+                    skin::draw(app.renderer, tex,
+                               skin::Rect{slot.cx - tw / 2, 612, tw, th});
+            }
+        }
+        font::drawTextAligned(app.renderer, slot.cx, 648, 1, font::Align::Center, slot.text,
+                              slot.r, slot.g, slot.b);
     }
 
     // 6. best result for this chart, in the empty left half (hidden until played)
@@ -1300,9 +1326,8 @@ void stopPlay(App& app) {
     app.play = PlaySession{};
     app.playValid = false;
 
-    // Quitting early is a failure, so it gets the same cues as running out of
-    // gauge: the failure sting and the gameover sound.
-    playCue(app, app.failSnd, app.failLoop);
+    // Quitting early only plays the gameover sting; the failure jingle is for a
+    // run that actually ran out of gauge.
     if (app.gameoverSnd.frames > 0) audio::trigger(&app.gameoverSnd, 1.0f, false);
 
     startShutter(app, static_cast<int>(Screen::List), 2);
@@ -1456,6 +1481,29 @@ void stepLoad(App& app) {
     s.autoplay = app.preAutoplay;
     s.laneCount = l.laneCount;
 
+    // AUTO modes decide which lanes play themselves, and which of those are not
+    // even drawn because the interface has no room for them.
+    if (app.autoMode == 1) {
+        for (int lane = 0; lane < bms::kLaneCount; lane++) s.laneAuto[lane] = true;
+        s.autoOverlay = 1;
+    } else if (app.autoMode == 2) {
+        s.laneAuto[0] = true;
+        s.laneHidden[0] = true;
+        if (s.laneCount >= 16) {
+            s.laneAuto[8] = true;
+            s.laneHidden[8] = true;
+        }
+        s.autoOverlay = 2;
+    } else if (app.autoMode == 3 && s.laneCount == 8) {
+        // Seven key chart on the five key interface: the sixth and seventh keys
+        // are played for the player and shown nowhere.
+        s.laneAuto[6] = true;
+        s.laneAuto[7] = true;
+        s.laneHidden[6] = true;
+        s.laneHidden[7] = true;
+        s.laneCount = 6;
+    }
+
     std::printf("play: %d keysounds loaded, %d failed\n",
                 static_cast<int>(l.queue.size() - l.failed), static_cast<int>(l.failed));
 
@@ -1477,11 +1525,10 @@ void renderLoading(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
     SDL_RenderClear(app.renderer);
 
-    // Static background: the chart's own jacket, otherwise the skin's backdrop.
-    // The jacket is drawn straight from the BGA player's stage texture, because
-    // its "current" image is only chosen once the video clock starts.
-    if (bga::showingStage(app.bgaPlayer)) {
-        bga::drawStageCover(app.bgaPlayer, 0, 0, kWidth, kHeight);
+    // The same artwork the song list is showing: it is already loaded and always
+    // matches the song the player just picked.
+    if (app.jacket) {
+        skin::draw(app.renderer, app.jacket, skin::Rect{0, 0, kWidth, kHeight});
     } else if (app.skin.loaded && app.skin.defBg) {
         skin::draw(app.renderer, app.skin.defBg, skin::Rect{0, 0, kWidth, kHeight});
     }
@@ -1507,10 +1554,27 @@ void renderLoading(App& app) {
     font::drawText(app.renderer, 32, kHeight - 96, 2, title, 235, 240, 255);
 }
 
-void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound) {
+// `scored` is false for lanes that play themselves: they still light up and
+// sound, but they add nothing to the score, the combo or the gauge.
+void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound, bool scored = true) {
     PlaySession& p = app.play;
     if (noteIndex >= p.judged.size() || p.judged[noteIndex]) return;
     p.judged[noteIndex] = 1;
+
+    if (!scored) {
+        const int lane = p.chart.notes[noteIndex].lane;
+        if (lane >= 0 && lane < bms::kLaneCount) {
+            if (r != judge::Result::Poor) p.laneBurstMs[lane] = p.nowMs;
+        }
+        const bms::Note& note = p.chart.notes[noteIndex];
+        if (noteIndex < p.soundPlayed.size()) p.soundPlayed[noteIndex] = 1;
+        if (note.wav > 0 && static_cast<size_t>(note.wav) < p.sounds.size()) {
+            const wav::Sample& sample = p.sounds[static_cast<size_t>(note.wav)];
+            if (sample.frames > 0) audio::trigger(&sample, 1.0f, false, note.wav);
+        }
+        return;
+    }
+
     p.counts[static_cast<int>(r)]++;
     p.exScore += judge::exScore(r);
     if (judge::breaksCombo(r)) p.combo = 0;
@@ -1564,6 +1628,7 @@ void pressLane(App& app, int lane) {
     PlaySession& p = app.play;
     if (!p.error.empty() || p.autoplay) return;
     if (lane < 0 || lane >= bms::kLaneCount) return;
+    if (p.laneAuto[lane]) return;  // this lane plays itself
     auto& list = p.laneNotes[static_cast<size_t>(lane)];
     size_t& cursor = p.laneCursor[static_cast<size_t>(lane)];
     while (cursor < list.size() && p.judged[list[cursor]]) cursor++;
@@ -1618,7 +1683,7 @@ void finishPlay(App& app) {
 
     // Persist the best result for this chart (OFF mode never records one).
     bool improved = false;
-    if (app.gaugeMode != 3) {
+    if (app.gaugeMode != 3 && app.autoMode == 0) {
         const std::string& path = p.chart.path;
         songdb::Score* existing = nullptr;
         for (songdb::Score& s : app.scores)
@@ -1723,7 +1788,8 @@ void updatePlay(App& app) {
                 cursor++;
                 continue;
             }
-            if (p.autoplay) applyJudge(app, index, judge::Result::Perfect, true);
+            const bool automatic = p.autoplay || p.laneAuto[lane];
+            if (automatic) applyJudge(app, index, judge::Result::Perfect, true, !p.laneAuto[lane]);
             else applyJudge(app, index, judge::Result::Poor, false);
             cursor++;
         }
@@ -1923,6 +1989,8 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
         if (delta < -200.0) continue;
         if (p.judged.size() == p.chart.notes.size() && p.judged[idx]) continue;
 
+        if (p.laneHidden[n.lane]) continue;  // that lane is not on this interface
+
         const int slot = n.lane - laneBase;
         if (slot < 0 || slot >= lanes) continue;
         const int x = laneX(slot);
@@ -1952,6 +2020,23 @@ void drawField(App& app, int left, int laneBase, double nowMs, double windowMs) 
                 b = 255;
             }
             drawRect(app.renderer, nx, y, w, noteH, r, g, b);
+        }
+    }
+
+    // AUTO marks: a band across the lanes when everything plays itself, or the
+    // word written down the scratch lane when only that lane does.
+    if (p.autoOverlay == 1) {
+        const int y = laneY + laneH / 2;
+        font::drawTextAligned(app.renderer, left + railOffset + railWidth / 2, y, 3,
+                              font::Align::Center, "AUTO PLAY", 70, 150, 255);
+    } else if (p.autoOverlay == 2) {
+        const char* letters = "AUTO";
+        const int x = left + railOffset + sk.scratchWidth / 2;
+        int y = laneY + 40;
+        for (const char* c = letters; *c; ++c) {
+            const std::string one(1, *c);
+            font::drawTextAligned(app.renderer, x, y, 2, font::Align::Center, one, 70, 150, 255);
+            y += 34;
         }
     }
 
@@ -2298,12 +2383,12 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
     if (app.screen == Screen::Info) {
         if (key == SDLK_RETURN || key == SDLK_SPACE)
             startBlackFade(app, -1, kActionBeginLoad);
-        else if (key == SDLK_y) app.preAutoplay = !app.preAutoplay;
+        else if (key == SDLK_y) app.autoMode = (app.autoMode + 1) % 4;
         else if (key == SDLK_LEFT) app.speedIdx = (app.speedIdx + 4) % 5;
         else if (key == SDLK_RIGHT) app.speedIdx = (app.speedIdx + 1) % 5;
         else if (key == SDLK_r) app.randomMode = (app.randomMode + 1) % 10;
         else if (key == SDLK_g) app.gaugeMode = (app.gaugeMode + 1) % 4;
-        else if (key == SDLK_a) app.assistLine = !app.assistLine;
+        else if (key == SDLK_a) app.autoMode = (app.autoMode + 1) % 4;
         else if (key == SDLK_b || key == SDLK_BACKSPACE)
             startBlackFade(app, static_cast<int>(Screen::List), kActionNone);
         return;
@@ -2334,7 +2419,7 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
             app.songCursor = (app.songCursor + 1) % static_cast<int>(app.songs.size());
         }
     } else if (key == SDLK_y) {
-        app.assistLine = !app.assistLine;
+        app.autoMode = (app.autoMode + 1) % 4;
     } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
         app.chartCursor = 0;
         startBlackFade(app, -1, kActionOpenChart);
@@ -2445,7 +2530,7 @@ void handlePadButton(App& app, Uint8 button) {
             app.speedIdx = (app.speedIdx + 1) % 5;
         } else if (button == g_menu.keyConfig) {
             // Y toggles the assist line (GUIDE) here.
-            app.assistLine = !app.assistLine;
+            app.autoMode = (app.autoMode + 1) % 4;
 
         } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
             app.randomMode = (app.randomMode + 1) % 10;
@@ -2483,7 +2568,7 @@ void handlePadButton(App& app, Uint8 button) {
             app.songCursor = (app.songCursor + 1) % static_cast<int>(app.songs.size());
         }
     } else if (button == g_menu.assist) {
-        app.assistLine = !app.assistLine;
+        app.autoMode = (app.autoMode + 1) % 4;
     } else if (button == SDL_CONTROLLER_BUTTON_START) {
         // Plus opens the skin picker.
         refreshSkinNames(app);
