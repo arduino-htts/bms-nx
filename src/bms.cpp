@@ -657,30 +657,41 @@ std::string resolveKeysound(const Chart& chart, const std::string& declared) {
     const size_t dot = baseName.find_last_of('.');
     const std::string stem = (dot == std::string::npos) ? baseName : baseName.substr(0, dot);
 
-    auto isFile = [](const std::string& path) {
-        struct stat st{};
-        return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
-    };
-
-    // 1. The declared path as written, which also covers subdirectories.
-    if (isFile(base + wanted)) return base + wanted;
-    if (isFile(base + key)) return base + key;
-
-    // 2. Same directory, same stem, other container. This is the common
-    //    "converted to ogg but the #WAV line still says .wav" case.
-    for (const char* ext : kExtensions) {
-        const std::string candidate = base + relDir + stem + ext;
-        if (isFile(candidate)) return candidate;
+    // The directory listing is read once and cached, so the common case is a
+    // couple of hash lookups. Probing the card with stat() for every keysound was
+    // costing tens of seconds on a big chart.
+    if (!relDir.empty()) {
+        // A declaration that points into a subdirectory still has to be checked.
+        auto isFile = [](const std::string& path) {
+            struct stat st{};
+            return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+        };
+        if (isFile(base + wanted)) return base + wanted;
+        if (isFile(base + key)) return base + key;
+        for (const char* ext : kExtensions) {
+            const std::string candidate = base + relDir + stem + ext;
+            if (isFile(candidate)) return candidate;
+        }
+        return std::string();
     }
 
-    // 3. Case-insensitive match against the real directory listing, which also
-    //    catches declared .ogg files stored as .OGG on a case-sensitive FS.
     const DirListing& listing = listingFor(chart.dir);
     auto hit = listing.byLowerName.find(baseName);
     if (hit != listing.byLowerName.end()) return base + hit->second;
     for (const char* ext : kExtensions) {
         auto alt = listing.byLowerName.find(stem + ext);
         if (alt != listing.byLowerName.end()) return base + alt->second;
+    }
+
+    // Last resort for a card that changed underneath us: probe directly.
+    auto isFile = [](const std::string& path) {
+        struct stat st{};
+        return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+    };
+    if (isFile(base + wanted)) return base + wanted;
+    for (const char* ext : kExtensions) {
+        const std::string candidate = base + stem + ext;
+        if (isFile(candidate)) return candidate;
     }
     return std::string();
 }

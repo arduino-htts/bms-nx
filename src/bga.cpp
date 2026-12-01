@@ -277,8 +277,15 @@ void pumpVideo(Player& player, double nowMs) {
     if (!player.videoActive || !player.video || !player.videoTexture) return;
     const double targetSeconds = (nowMs - player.videoStartMs) / 1000.0;
 
+    // Catch-up is bounded in *time*, not frames: a heavy movie that has to be
+    // decoded from the start of the song can otherwise block the frame loop for
+    // tens of milliseconds, which is what made keysounds drift. Falling behind on
+    // the picture is far less noticeable than a stalled chart clock.
+    const Uint32 deadline = SDL_GetTicks() + 6;
+
     plm_frame_t* latest = nullptr;
     for (int guard = 0; guard < 240; guard++) {
+        if (guard > 0 && SDL_GetTicks() >= deadline) break;
         plm_frame_t* frame = (player.videoMode == 2)
                                  ? plm_video_decode(static_cast<plm_video_t*>(player.video))
                                  : plm_decode_video(static_cast<plm_t*>(player.video));

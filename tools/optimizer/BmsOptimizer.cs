@@ -95,6 +95,11 @@ namespace BmsOptimizer
         }
 
         // Runs ffmpeg and returns its exit code; the log receives stderr.
+        public static int Run2(string exe, string arguments, out string output)
+        {
+            return Run(exe, arguments, out output);
+        }
+
         public static int Run(string exe, string arguments, out string output)
         {
             ProcessStartInfo info = new ProcessStartInfo(exe, arguments);
@@ -512,6 +517,94 @@ namespace BmsOptimizer
             }
             _start.Enabled = true;
             _stop.Enabled = false;
+        }
+
+        // Everything the console needs and nothing it does not: 25 fps, 480p with
+        // the 4:3 frame preserved, MPEG-1 elementary stream, no audio track. The
+        // source is removed once the new file decodes.
+        private void OneClickBga()
+        {
+            string root = _root.Text.Trim();
+            if (root.Length == 0 || !Directory.Exists(root))
+            {
+                MessageBox.Show("Pick an existing folder first.", "bms-nx optimizer");
+                return;
+            }
+            string ffmpeg = _ffmpeg.Text.Trim();
+            if (!File.Exists(ffmpeg)) ffmpeg = Ffmpeg.Locate();
+            if (!File.Exists(ffmpeg))
+            {
+                MessageBox.Show("ffmpeg.exe was not found.", "bms-nx optimizer");
+                return;
+            }
+
+            if (MessageBox.Show("Convert every video under\n" + root +
+                                "\nto 25 fps 480p MPEG-1 and delete the sources?",
+                                "bms-nx optimizer", MessageBoxButtons.OKCancel) != DialogResult.OK)
+                return;
+
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<string> videos = new List<string>();
+            foreach (string pattern in new string[] { "*.avi", "*.wmv", "*.mp4", "*.mov", "*.mkv",
+                                                      "*.webm", "*.mpg", "*.mpeg", "*.MPG", "*.MPEG" })
+            {
+                try
+                {
+                    foreach (string found in Directory.GetFiles(root, pattern, SearchOption.AllDirectories))
+                        if (seen.Add(found)) videos.Add(found);
+                }
+                catch (Exception) { }
+            }
+
+            if (videos.Count == 0)
+            {
+                MessageBox.Show("No video files found.", "bms-nx optimizer");
+                return;
+            }
+
+            _log.Clear();
+            Log("One-click BGA: " + videos.Count + " files, 25 fps, 480p 4:3, MPEG-1, no audio.");
+            Log("");
+            int done = 0;
+            long before = 0;
+            long after = 0;
+            foreach (string input in videos)
+            {
+                done++;
+                string temporary = input + ".tmp.mpg";
+                string args = string.Format(CultureInfo.InvariantCulture,
+                    "-y -v error -i \"{0}\" -c:v mpeg1video -b:v {1}k -maxrate {1}k " +
+                    "-bufsize {2}k -r 25 -vf \"scale=640:480:force_original_aspect_ratio=decrease," +
+                    "pad=640:480:(ow-iw)/2:(oh-ih)/2,setsar=1\" -pix_fmt yuv420p -an " +
+                    "-f mpeg1video \"{3}\"",
+                    input, (int)_bitrate.Value, (int)_bitrate.Value * 2, temporary);
+
+                string ignored;
+                if (Ffmpeg.Run2(ffmpeg, args, out ignored) != 0 || !File.Exists(temporary))
+                {
+                    Log("  ! " + Path.GetFileName(input) + ": failed");
+                    try { File.Delete(temporary); } catch (Exception) { }
+                    continue;
+                }
+
+                long sizeBefore = new FileInfo(input).Length;
+                long sizeAfter = new FileInfo(temporary).Length;
+                string target = Path.ChangeExtension(input, ".mpg");
+                if (File.Exists(target)) File.Delete(target);
+                File.Move(temporary, target);
+                if (!string.Equals(input, target, StringComparison.OrdinalIgnoreCase) && File.Exists(input))
+                    File.Delete(input);
+
+                before += sizeBefore;
+                after += sizeAfter;
+                Log(string.Format(CultureInfo.InvariantCulture, "{0,-34} {1,7} KB -> {2,7} KB",
+                    Path.GetFileName(input), sizeBefore / 1024, sizeAfter / 1024));
+            }
+
+            Log("");
+            Log("Done. " + done + " files, " + (before / 1048576) + " MB -> " + (after / 1048576) + " MB.");
+            MessageBox.Show("Converted " + done + " files.\n" + (before / 1048576) + " MB -> " +
+                            (after / 1048576) + " MB", "bms-nx optimizer");
         }
 
         private void ConvertVideo(string input, string ffmpeg)
