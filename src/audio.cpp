@@ -3,6 +3,7 @@
 #include <SDL2/SDL.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 #include <vector>
@@ -24,6 +25,8 @@ struct Voice {
 SDL_AudioDeviceID g_device = 0;
 std::mutex g_mutex;
 Voice g_voices[kMaxVoices];
+// Per-callback mixing buffer in float, sized when the device opens.
+std::vector<float> g_accum;
 std::atomic<uint64_t> g_framesPlayed{0};
 std::atomic<float> g_master{0.7f};
 std::atomic<int> g_active{0};
@@ -124,9 +127,10 @@ bool init() {
     want.freq = wav::kSampleRate;
     want.format = AUDIO_S16SYS;
     want.channels = 2;
-    // 512 frames is about 11 ms at 48 kHz: short enough that a triggered
-    // key sound lands where the player expects it.
-    want.samples = 512;
+    // 1024 frames is about 21 ms at 48 kHz. 512 was tried for tighter timing but
+    // the console underruns at that size and the result is crackling, which is
+    // worse than the delay it saved.
+    want.samples = 1024;
     want.callback = callback;
     want.userdata = nullptr;
 
@@ -138,6 +142,7 @@ bool init() {
     }
     std::printf("audio: %d Hz, %d channels, %d samples/buffer\n", have.freq, have.channels,
                 have.samples);
+    g_accum.assign(static_cast<size_t>(have.samples > 0 ? have.samples : want.samples) * 2, 0.0f);
     SDL_PauseAudioDevice(g_device, 0);
     return true;
 }
