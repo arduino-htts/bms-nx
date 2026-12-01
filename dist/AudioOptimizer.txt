@@ -1,0 +1,47 @@
+bms-nx keysound optimizer
+=========================
+
+Shrinks the audio of a BMS library so songs load faster and use less of the card.
+Every keysound becomes Ogg Vorbis, which is the format bms-nx loads first: a chart
+that names x.wav works unchanged once x.ogg sits next to it (and the .wav can be
+deleted).
+
+Requirements
+------------
+Windows with the .NET Framework 4 (built in on Windows 7 and later).
+FFmpeg with libvorbis: put ffmpeg.exe next to AudioOptimizer.exe or have it on
+PATH. The tool finds it automatically.
+
+What it does
+------------
+* WAV becomes OGG at the quality you choose.
+* Existing OGG is re-encoded the same way, but only if the result is smaller -
+  otherwise the original is kept.
+* "downmix to mono" halves the size again; keysounds rarely need stereo.
+* "sample rate" resamples; 44100 matches the mixer, 22050 halves the data again
+  with a slight dulling of cymbals.
+* Files under "skip under KB" are left alone (tiny hits gain nothing).
+* "delete the original .wav" removes the source once the .ogg is written.
+
+A typical hi-hat: 172 KB WAV -> 5 KB OGG at quality 3, mono.
+
+How to use
+----------
+1. Pick the folder that holds your songs (or a single song folder).
+2. Leave quality 3 and "downmix to mono" unless you are picky about cymbals.
+3. Start. The log lists every file with its before and after size.
+
+Command line
+------------
+AudioOptimizer.exe --run <folder> [--quality 3] [--rate 44100|48000|32000|22050]
+                   [--mono] [--delete] [--min-kb 4]
+AudioOptimizer.exe --selftest      prints where ffmpeg was found
+
+Notes
+-----
+* The tool never deletes a .wav unless its .ogg was written successfully.
+* Re-encoding an OGG rewrites it in place; if the new file would be larger the
+  original stays untouched.
+* Long BGM tracks (song-length ogg/mp3 named in the chart) can be converted too,
+  but they benefit less: quality 3 is fine for hits, quality 5-6 is safer for
+  music.
