@@ -697,6 +697,57 @@ void testLongNoteObj() {
     check(!markerPlayed, "the marker keysound is not triggered");
 }
 
+
+// #LNTYPE 2 (MGQ): every object on a 5x channel is a head, so none of them is
+// dropped as a tail.
+void testLongNoteType2() {
+    const char* text =
+        "#BPM 120\n"
+        "#LNTYPE 2\n"
+        "#WAV01 hit\n"
+        "#00151:01000000\n"
+        "#00152:01010101\n";
+    bms::Chart c = parseOk(text, "chart with #LNTYPE 2 parses");
+
+    int laneOne = 0;
+    int laneTwo = 0;
+    int longOnes = 0;
+    for (const bms::Note& n : c.notes) {
+        if (n.lane == 1) laneOne++;
+        if (n.lane == 2) laneTwo++;
+        if (n.longNote) longOnes++;
+    }
+    check(laneOne == 1, "one object in lane 1 stays a head", std::to_string(laneOne));
+    check(laneTwo == 4, "all four objects in lane 2 stay heads", std::to_string(laneTwo));
+    check(longOnes == 5, "every object is marked as a long note", std::to_string(longOnes));
+    check(c.lnType == 2, "#LNTYPE was read");
+
+    // Every head knows where its body stops: the next object in the lane.
+    double firstEnd = 0.0;
+    bool took = false;
+    for (const bms::Note& n : c.notes) {
+        if (n.lane == 2 && !took) {
+            firstEnd = n.endMs;
+            took = true;
+        }
+    }
+    check(firstEnd > 0.0, "the body ends at the following object", std::to_string(firstEnd));
+}
+
+// The default notation still pairs the objects, which the existing charts rely on.
+void testLongNoteType1() {
+    const char* text =
+        "#BPM 120\n"
+        "#WAV01 hit\n"
+        "#00151:01000000\n"
+        "#00151:00000001\n";
+    bms::Chart c = parseOk(text, "chart with paired long notes parses");
+    int laneOne = 0;
+    for (const bms::Note& n : c.notes)
+        if (n.lane == 1) laneOne++;
+    check(laneOne == 1, "a pair collapses to one head", std::to_string(laneOne));
+}
+
 }  // namespace
 
 int main() {
@@ -723,6 +774,8 @@ int main() {
     testBgaFraction();
     testBpmIndexChannel();
     testLongNoteObj();
+    testLongNoteType2();
+    testLongNoteType1();
     testStopChannel();
     testKeymapRoundTrip();
 

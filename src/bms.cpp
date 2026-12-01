@@ -224,6 +224,7 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
         else if (cmd == "DIFFICULTY") out.difficulty = std::atoi(arg.c_str());
         else if (cmd == "RANK") out.rank = std::atoi(arg.c_str());
         else if (cmd == "LNOBJ") out.lnObj = pairValue(arg.c_str(), out.base);
+        else if (cmd == "LNTYPE") out.lnType = std::atoi(arg.c_str());
         else if (cmd == "PLAYER") out.player = std::atoi(arg.c_str());
         else if (cmd == "TOTAL") out.total = std::atoi(arg.c_str());
         else if (cmd == "SUBARTIST") out.subartist = arg;
@@ -488,8 +489,10 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
 
     // A long note is written as two objects on a 5x channel: the head and the
     // tail. Both carry the same keysound, so playing both makes every LN ring
-    // twice. Keep the head, drop the tail.
-    {
+    // twice. Keep the head, drop the tail. In the MGQ notation (#LNTYPE 2) every
+    // object is already a head - the note runs to the next object in its lane - so
+    // nothing is dropped there.
+    if (out.lnType != 2) {
         bool inLongNote[bms::kLaneCount] = {false};
         std::vector<Note> kept;
         kept.reserve(out.notes.size());
@@ -503,9 +506,26 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
                 kept.push_back(n);
             } else {
                 inLongNote[n.lane] = false;
+                // Close the head that this object ends.
+                for (size_t k = kept.size(); k-- > 0;)
+                    if (kept[k].lane == n.lane && kept[k].longNote && kept[k].endMs == 0.0) {
+                        kept[k].endMs = n.timeMs;
+                        break;
+                    }
             }
         }
         out.notes.swap(kept);
+    }
+
+    if (out.lnType == 2) {
+        for (size_t i = 0; i < out.notes.size(); i++) {
+            if (!out.notes[i].longNote) continue;
+            for (size_t j = i + 1; j < out.notes.size(); j++) {
+                if (out.notes[j].lane != out.notes[i].lane) continue;
+                out.notes[i].endMs = out.notes[j].timeMs;
+                break;
+            }
+        }
     }
 
     // #LNOBJ works the other way round: the marker object is the *tail*, so the
@@ -519,7 +539,10 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
         for (const Note& n : out.notes) {
             if (n.lane >= 0 && n.lane < bms::kLaneCount && n.wav == out.lnObj) {
                 const int prev = lastInLane[n.lane];
-                if (prev >= 0) kept[static_cast<size_t>(prev)].longNote = true;
+                if (prev >= 0) {
+                    kept[static_cast<size_t>(prev)].longNote = true;
+                    kept[static_cast<size_t>(prev)].endMs = n.timeMs;
+                }
                 continue;
             }
             if (n.lane >= 0 && n.lane < bms::kLaneCount)

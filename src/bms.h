@@ -20,6 +20,7 @@ struct Note {
     int lane = kLaneNone; // kLaneNone for BGM, 0..7 otherwise
     int wav = 0;          // 1-based #WAV index, 0 = silent
     bool longNote = false;
+    double endMs = 0.0;   // where a long note stops; equals timeMs when it has no body
 };
 
 struct BpmChange {
@@ -78,6 +79,9 @@ struct Chart {
     // #LNOBJ: an object that marks the end of a long note. The note before it in
     // the same lane becomes the head, and the marker itself is not a note.
     int lnObj = 0;
+    // #LNTYPE: 1 pairs the objects of a 5x channel into head and tail, 2 (the
+    // MGQ style) treats every object as a head whose note runs to the next one.
+    int lnType = 1;
 
     // Keysound indices actually referenced, so the loader can skip unused files.
     std::vector<int> usedWavs;
