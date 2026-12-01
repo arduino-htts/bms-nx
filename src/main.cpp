@@ -1292,12 +1292,19 @@ int laneForButton(App& app, Uint8 button) {
     return keymap::laneForButton(app.keys, static_cast<int>(button));
 }
 
+void playCue(App& app, wav::Sample& sample, bool loop);
+
 void stopPlay(App& app) {
     audio::stopAll();
     bga::shutdown(app.bgaPlayer);
     app.play = PlaySession{};
     app.playValid = false;
-    // Leaving a song early shows the failure banner on the way out.
+
+    // Quitting early is a failure, so it gets the same cues as running out of
+    // gauge: the failure sting and the gameover sound.
+    playCue(app, app.failSnd, app.failLoop);
+    if (app.gameoverSnd.frames > 0) audio::trigger(&app.gameoverSnd, 1.0f, false);
+
     startShutter(app, static_cast<int>(Screen::List), 2);
 }
 
@@ -1325,6 +1332,7 @@ void beginLoad(App& app) {
     l.cursor = 0;
     l.failed = 0;
     l.error.clear();
+    l.finished = false;
     l.startedMs = static_cast<double>(SDL_GetTicks());
     l.laneCount = lanesForChart(l.chart);
     // Bindings follow the chart's mode, so a 5 key chart uses the 5 key set.
@@ -1470,10 +1478,10 @@ void renderLoading(App& app) {
     SDL_RenderClear(app.renderer);
 
     // Static background: the chart's own jacket, otherwise the skin's backdrop.
-    if (!bga::showingStage(app.bgaPlayer) && app.skin.loaded && app.skin.defBg) {
-        skin::draw(app.renderer, app.skin.defBg, skin::Rect{0, 0, kWidth, kHeight});
-    } else if (bga::showingStage(app.bgaPlayer)) {
-        bga::drawCover(app.bgaPlayer, 0, 0, kWidth, kHeight);
+    // The jacket is drawn straight from the BGA player's stage texture, because
+    // its "current" image is only chosen once the video clock starts.
+    if (bga::showingStage(app.bgaPlayer)) {
+        bga::drawStageCover(app.bgaPlayer, 0, 0, kWidth, kHeight);
     } else if (app.skin.loaded && app.skin.defBg) {
         skin::draw(app.renderer, app.skin.defBg, skin::Rect{0, 0, kWidth, kHeight});
     }

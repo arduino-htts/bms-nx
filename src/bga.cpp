@@ -91,10 +91,21 @@ std::string resolveImage(const bms::Chart& chart, const std::string& declared) {
         const size_t n = std::strlen(suffix);
         return value.size() > n && value.compare(value.size() - n, n, suffix) == 0;
     };
+    // Only formats this build can actually decode are worth opening. Anything else
+    // is rejected on its extension alone, which keeps a chart full of exotic BGA
+    // references from stalling the loader while it tries to read them.
+    const bool image = endsWith(lowered, ".png") || endsWith(lowered, ".jpg") ||
+                       endsWith(lowered, ".jpeg") || endsWith(lowered, ".bmp") ||
+                       endsWith(lowered, ".gif") || endsWith(lowered, ".tga");
+    if (image) return path;
+
     const bool otherVideo =
         endsWith(lowered, ".avi") || endsWith(lowered, ".wmv") || endsWith(lowered, ".mp4") ||
         endsWith(lowered, ".webm") || endsWith(lowered, ".mov") || endsWith(lowered, ".mkv");
-    if (!otherVideo) return path;
+    if (!otherVideo) {
+        std::printf("bga: skipping unsupported file %s\n", path.c_str());
+        return std::string();
+    }
     const size_t dot = path.find_last_of('.');
     const std::string stem = (dot == std::string::npos) ? path : path.substr(0, dot);
     for (const char* ext : {".mpg", ".MPG", ".mpeg", ".MPEG"}) {
@@ -339,6 +350,19 @@ void draw(Player& player, int x, int y, int w, int h) {
     const int dh = static_cast<int>(th * scale);
     SDL_Rect dst{x + (w - dw) / 2, y + (h - dh) / 2, dw, dh};
     SDL_RenderCopy(player.renderer, tex, nullptr, &dst);
+}
+
+void drawStageCover(Player& player, int x, int y, int w, int h) {
+    if (!player.renderer || !player.stage) return;
+    int tw = 0, th = 0;
+    SDL_QueryTexture(player.stage, nullptr, nullptr, &tw, &th);
+    if (tw <= 0 || th <= 0) return;
+    // Cover: scale so the smaller axis fills, then centre the crop.
+    const double scale = std::max(static_cast<double>(w) / tw, static_cast<double>(h) / th);
+    const int dw = static_cast<int>(tw * scale);
+    const int dh = static_cast<int>(th * scale);
+    SDL_Rect dst{x + (w - dw) / 2, y + (h - dh) / 2, dw, dh};
+    SDL_RenderCopy(player.renderer, player.stage, nullptr, &dst);
 }
 
 void drawCover(Player& player, int x, int y, int w, int h) {

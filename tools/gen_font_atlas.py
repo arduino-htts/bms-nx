@@ -72,12 +72,15 @@ def main():
     # Rendering at 4x and downscaling with a good filter is what removes the
     # stair-stepped edges a 1bpp atlas shows once it is scaled up on screen.
     supersample = 4 if bits > 1 else 1
-    font = ImageFont.truetype(args.font, size=(cell - 1) * supersample, index=args.face)
+    # One pixel of padding on every side: without it, linear filtering samples the
+    # neighbouring cell and CJK glyphs show a sliver of the next character.
+    pad = 1
+    font = ImageFont.truetype(args.font, size=(cell - 1 - pad * 2) * supersample, index=args.face)
     # Ascender line offset, measured on the 1x font and then scaled, so a glyph
     # sits at exactly the same height in its cell as it always did.
-    ref = ImageFont.truetype(args.font, size=cell - 1, index=args.face)
+    ref = ImageFont.truetype(args.font, size=cell - 1 - pad * 2, index=args.face)
     ref_ascent, _ = ref.getmetrics()
-    baseline1 = min(ref_ascent, cell - 1)
+    baseline1 = min(ref_ascent, cell - 1 - pad * 2)
     ascent, descent = font.getmetrics()
     baseline = min(ascent, (cell - 1) * supersample)
     draw_offset = baseline1 * supersample - ascent
@@ -100,14 +103,14 @@ def main():
         big = Image.new("L", (columns * cell * supersample, rows * cell * supersample), 0)
         big_draw = ImageDraw.Draw(big)
         for slot, cp in enumerate(glyphs):
-            x = (slot % columns) * cell * supersample
+            x = ((slot % columns) * cell + pad) * supersample
             y = (slot // columns) * cell * supersample
             big_draw.text((x, y + draw_offset), chr(cp), font=font, fill=255)
         atlas = big.resize((columns * cell, rows * cell), Image.LANCZOS)
         draw = ImageDraw.Draw(atlas)
     else:
         for slot, cp in enumerate(glyphs):
-            x = (slot % columns) * cell
+            x = (slot % columns) * cell + pad
             y = (slot // columns) * cell
             draw.text((x, y + draw_offset), chr(cp), font=font, fill=1)
 

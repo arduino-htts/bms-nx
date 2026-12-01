@@ -56,6 +56,9 @@ void draw(Player& player, int x, int y, int w, int h);
 void drawCover(Player& player, int x, int y, int w, int h);
 // True when the jacket is what would be drawn (no video, no BGA image yet).
 bool showingStage(const Player& player);
+// Draws #STAGEFILE across the rectangle, cropped to fill. The loading screen uses
+// this because the video clock has not started there yet.
+void drawStageCover(Player& player, int x, int y, int w, int h);
 
 void shutdown(Player& player);
 
