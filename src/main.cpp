@@ -2750,11 +2750,7 @@ void renderPlay(App& app) {
 
 void handleKey(App& app, SDL_Keycode key, int scancode) {
     if (key == SDLK_ESCAPE) {
-        if (app.screen == Screen::Play && key == SDLK_v) {
-        toggleBga(app);
-        return;
-    }
-    if (app.screen == Screen::Play) stopPlay(app);
+        if (app.screen == Screen::Play) stopPlay(app);
         else if (app.screen == Screen::Info)
             startBlackFade(app, static_cast<int>(Screen::List), kActionNone);
         else app.running = false;
@@ -2766,6 +2762,8 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
     if (app.screen == Screen::Loading || app.transition.phase != App::Transition::Phase::None)
         return;
     if (app.screen == Screen::Play) {
+        // The BGA switch belongs to the menus: once the song starts the state is
+        // fixed, so a stray press cannot pull the artwork out from under a run.
         if (key == SDLK_TAB) {
             app.play.autoplay = !app.play.autoplay;
             return;
@@ -2863,10 +2861,6 @@ void handlePadButton(App& app, Uint8 button) {
         }
         if (button == SDL_CONTROLLER_BUTTON_BACK) {
             app.play.autoplay = !app.play.autoplay;
-            return;
-        }
-        if (button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
-            toggleBga(app);
             return;
         }
         const int lane = laneForButton(app, button);
