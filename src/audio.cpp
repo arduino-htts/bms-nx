@@ -27,6 +27,7 @@ std::mutex g_mutex;
 Voice g_voices[kMaxVoices];
 // Per-callback mixing buffer in float, sized when the device opens.
 std::vector<float> g_accum;
+std::atomic<unsigned long> g_triggerCount{0};
 std::atomic<uint64_t> g_framesPlayed{0};
 std::atomic<float> g_master{0.7f};
 std::atomic<int> g_active{0};
@@ -164,7 +165,12 @@ void trigger(const wav::Sample* sample, float gain, bool background, int tag) {
     if (g_device == 0) return;
     std::lock_guard<std::mutex> lock(g_mutex);
     startLocked(sample, gain, background, tag);
+    g_triggerCount.fetch_add(1, std::memory_order_relaxed);
 }
+
+unsigned long triggerCount() { return g_triggerCount.load(std::memory_order_relaxed); }
+
+int activeVoices() { return g_active.load(std::memory_order_relaxed); }
 
 void setMasterVolume(float v) {
     if (v < 0.0f) v = 0.0f;
@@ -178,7 +184,6 @@ void stopAll() {
     g_active.store(0, std::memory_order_relaxed);
 }
 
-int activeVoices() { return g_active.load(std::memory_order_relaxed); }
 int droppedTriggers() { return g_dropped.load(std::memory_order_relaxed); }
 
 }  // namespace audio

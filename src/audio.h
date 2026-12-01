@@ -26,6 +26,11 @@ double positionMs();
 // still playing cuts that instance first; -1 disables the behaviour.
 void trigger(const wav::Sample* sample, float gain = 1.0f, bool background = false, int tag = -1);
 
+// Diagnostics: how many triggers have been accepted, and how many voices are
+// sounding right now. A silent run can be diagnosed from a log.
+unsigned long triggerCount();
+int activeVoices();
+
 void setMasterVolume(float v);
 void stopAll();
 int activeVoices();

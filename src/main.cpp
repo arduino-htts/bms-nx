@@ -134,7 +134,8 @@ struct PlaySession {
     bool laneAuto[bms::kLaneCount] = {false};
     bool laneHidden[bms::kLaneCount] = {false};
     int autoOverlay = 0;  // 1 "AUTO PLAY" band, 2 "AUTO" down the scratch lane
-    int autoHits = 0;     // notes judged automatically
+    double loggedMs = 0.0;  // last heartbeat
+    int autoHits = 0;       // notes judged automatically
     int autoSounds = 0;   // keysounds started by those judgements
 
     // Integrated scroll: distance travelled is the integral of the speed factor,
@@ -1859,6 +1860,14 @@ void updatePlay(App& app) {
     }
     bga::update(app.bgaPlayer, p.nowMs);
 
+    // Every few seconds, say whether audio is actually being produced.
+    if (p.nowMs > p.loggedMs + 3000.0) {
+        p.loggedMs = p.nowMs;
+        logLine("play: t=%.0f autoHits=%d autoSounds=%d triggers=%lu voices=%d",
+                p.nowMs, p.autoHits, p.autoSounds,
+                static_cast<unsigned long>(audio::triggerCount()), audio::activeVoices());
+    }
+
     // BGM always plays by itself; note keysounds sound on hit (or by autoplay).
     while (p.cursor < p.chart.notes.size() && p.chart.notes[p.cursor].timeMs <= p.nowMs) {
         const bms::Note& n = p.chart.notes[p.cursor];
@@ -1895,7 +1904,18 @@ void updatePlay(App& app) {
                 cursor++;
                 continue;
             }
-            if (automatic) applyJudge(app, index, judge::Result::Perfect, true, !p.laneAuto[lane]);
+            if (automatic) {
+                // Sound it through the same call a press uses, then judge without
+                // a second trigger. Sharing the code path removes any chance of
+                // the automatic run behaving differently from a manual one.
+                const bms::Note& note = p.chart.notes[index];
+                if (note.wav > 0 && static_cast<size_t>(note.wav) < p.sounds.size()) {
+                    const wav::Sample& sample = p.sounds[static_cast<size_t>(note.wav)];
+                    if (sample.frames > 0) audio::trigger(&sample, 1.0f, false, note.wav);
+                    p.laneLastWav[lane] = note.wav;
+                }
+                applyJudge(app, index, judge::Result::Perfect, false, !p.laneAuto[lane]);
+            }
             else applyJudge(app, index, judge::Result::Poor, false);
             cursor++;
         }
