@@ -81,42 +81,66 @@ bool isUnsupportedVideo(const std::string& path) {
 std::string resolveImage(const bms::Chart& chart, const std::string& declared) {
     std::string path = bms::resolveKeysound(chart, declared);
     if (path.empty()) return path;
-    // Codecs from the 2000s (DivX/Xvid, WMV8, VC-1) are out of reach on the
-    // console, so prefer a converted .mpg sitting next to the original: the same
-    // trick as a #WAV line pointing at a file that was transcoded to .ogg.
-    if (isVideoPath(path)) return path;
+
     std::string lowered;
     for (char c : path) lowered += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     auto endsWith = [](const std::string& value, const char* suffix) {
         const size_t n = std::strlen(suffix);
         return value.size() > n && value.compare(value.size() - n, n, suffix) == 0;
     };
-    // Only formats this build can actually decode are worth opening. Anything else
-    // is rejected on its extension alone, which keeps a chart full of exotic BGA
-    // references from stalling the loader while it tries to read them.
+    auto exists = [](const std::string& file) {
+        if (FILE* probe = std::fopen(file.c_str(), "rb")) {
+            std::fclose(probe);
+            return true;
+        }
+        return false;
+    };
+
+    const size_t dot = path.find_last_of('.');
+    const std::string stem = (dot == std::string::npos) ? path : path.substr(0, dot);
+
+    // BGA frames are often shipped as BMP and converted, or declared as BMP while
+    // the folder actually holds PNG. Prefer the lighter format when it is there.
+    if (endsWith(lowered, ".bmp") || endsWith(lowered, ".dds") || endsWith(lowered, ".tga")) {
+        for (const char* ext : {".png", ".PNG", ".jpg", ".JPG", ".jpeg", ".JPEG"}) {
+            const std::string alternative = stem + ext;
+            if (exists(alternative)) return alternative;
+        }
+    }
+    if (!exists(path)) {
+        for (const char* ext : {".png", ".PNG", ".jpg", ".JPG", ".jpeg", ".JPEG", ".bmp", ".BMP"}) {
+            const std::string alternative = stem + ext;
+            if (exists(alternative)) return alternative;
+        }
+    }
+
     const bool image = endsWith(lowered, ".png") || endsWith(lowered, ".jpg") ||
                        endsWith(lowered, ".jpeg") || endsWith(lowered, ".bmp") ||
-                       endsWith(lowered, ".gif") || endsWith(lowered, ".tga");
+                       endsWith(lowered, ".gif") || endsWith(lowered, ".tga") ||
+                       endsWith(lowered, ".dds");
     if (image) return path;
 
+    // Anything the console cannot decode is looked up as a converted .mpg with the
+    // same name before the reference is dropped.
     const bool otherVideo =
         endsWith(lowered, ".avi") || endsWith(lowered, ".wmv") || endsWith(lowered, ".mp4") ||
-        endsWith(lowered, ".webm") || endsWith(lowered, ".mov") || endsWith(lowered, ".mkv");
+        endsWith(lowered, ".webm") || endsWith(lowered, ".mov") || endsWith(lowered, ".mkv") ||
+        endsWith(lowered, ".flv") || endsWith(lowered, ".m4v") || endsWith(lowered, ".rm") ||
+        endsWith(lowered, ".rmvb") || endsWith(lowered, ".ts") || endsWith(lowered, ".ogv") ||
+        endsWith(lowered, ".3gp") || endsWith(lowered, ".divx") || endsWith(lowered, ".xvid");
     if (!otherVideo) {
         std::printf("bga: skipping unsupported file %s\n", path.c_str());
         return std::string();
     }
-    const size_t dot = path.find_last_of('.');
-    const std::string stem = (dot == std::string::npos) ? path : path.substr(0, dot);
     for (const char* ext : {".mpg", ".MPG", ".mpeg", ".MPEG"}) {
         const std::string converted = stem + ext;
-        if (FILE* f = std::fopen(converted.c_str(), "rb")) {
-            std::fclose(f);
+        if (exists(converted)) {
             std::printf("bga: using converted video %s\n", converted.c_str());
             return converted;
         }
     }
-    return path;
+    std::printf("bga: skipping %s (no playable version)\n", path.c_str());
+    return std::string();
 }
 
 void stopVideo(Player& player) {
