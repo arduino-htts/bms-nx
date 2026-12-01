@@ -115,13 +115,13 @@ struct Skin {
     // Individual glyphs, which keep their own aspect instead of being squeezed
     // into a fixed cell.
     SDL_Texture* rankGlyph[8] = {nullptr};
-    SDL_Texture* lane[8] = {nullptr};
-    SDL_Texture* note[8] = {nullptr};
+    SDL_Texture* lane[16] = {nullptr};
+    SDL_Texture* note[16] = {nullptr};
     // Covers the area the active layout does not use (e.g. the two missing key
     // columns of a 5 key chart drawn on a 7 key panel).
     SDL_Texture* cover = nullptr;
     SDL_Texture* glow = nullptr;  // EZ2 assist line; only shown when enabled
-    SDL_Texture* beam[8] = {nullptr};  // beam_0 is the scratch beam
+    SDL_Texture* beam[16] = {nullptr};  // beam_0 is the scratch beam
     SDL_Texture* explosion = nullptr;
     SDL_Texture* judge = nullptr;  // sprite sheet fallback
     // One image per judgement, which is easier to author than a sheet.

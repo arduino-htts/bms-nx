@@ -431,6 +431,7 @@ void renderKeys(App& app) {
     int rows = keymap::kLanes;
     if (layout == 5) rows = 6;        // scratch + 5 keys
     else if (layout == 7) rows = 8;   // scratch + 7 keys
+    else if (layout == 9) rows = 10;  // scratch + 9 keys
     for (int i = 0; i < rows; i++) {
         const int y = 116 + i * 30;
         if (i == app.keyCursor) drawRect(app.renderer, 8, y - 4, kWidth - 16, 28, 40, 70, 120, 220);
@@ -1342,6 +1343,7 @@ int lanesForChart(const bms::Chart& chart) {
         if (n.lane > maxLane) maxLane = n.lane;
     if (maxLane <= 5) return 6;    // scratch + 5 keys
     if (maxLane <= 7) return 8;    // scratch + 7 keys
+    if (maxLane == 9) return 10;   // nine keys (pop'n style), no scratch used
     return 16;                     // double play
 }
 
@@ -1361,7 +1363,7 @@ void beginLoad(App& app) {
     l.startedMs = static_cast<double>(SDL_GetTicks());
     l.laneCount = lanesForChart(l.chart);
     // Bindings follow the chart's mode, so a 5 key chart uses the 5 key set.
-    keymap::setLayout(app.keys, l.laneCount == 6 ? 5 : (l.laneCount == 16 ? 14 : 7));
+    keymap::setLayout(app.keys, l.laneCount == 6 ? 5 : (l.laneCount == 10 ? 9 : 7));
 
     bga::load(app.bgaPlayer, l.chart);
     // No video here: the loading screen shows a static image only. The looped

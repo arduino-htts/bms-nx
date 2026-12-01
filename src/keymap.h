@@ -1,7 +1,7 @@
 // User-editable lane bindings, kept separate per key layout.
 //
 // A 5 key chart and a 7 key chart share the same physical pad, but players want
-// different bindings, so every layout (5 / 7 / 10 / 14) owns its own set.
+// different bindings, so every layout (5 / 7 / 9) owns its own set.
 //
 //   sdmc:/switch/bms-nx/keymap.txt
 //
@@ -22,7 +22,7 @@ namespace keymap {
 
 constexpr int kLanes = 16;
 constexpr int kMaxPerLane = 6;  // any mix of keys / buttons / stick directions
-constexpr int kLayouts = 2;     // 5, 7, 10 and 14 keys
+constexpr int kLayouts = 3;     // 5, 7 and 9 keys
 constexpr int kNoKey = 0;
 constexpr int kNoButton = -1;
 
@@ -43,7 +43,7 @@ struct Map {
     int padLabels = 1;  // 1 = printed labels, 0 = positional
 };
 
-// 5, 7, 10, 14 keys, in the order the sets are stored.
+// 5, 7, 9 keys, in the order the sets are stored.
 extern const int kLayoutList[kLayouts];
 int layoutIndexOf(int layout);
 int layoutOf(const Map& map);

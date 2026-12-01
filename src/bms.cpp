@@ -452,6 +452,23 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
         }
     }
 
+    // Pop'n music charts (nine keys) put their upper keys on the 2P key channels
+    // while using no scratch at all, which is what separates them from double
+    // play. Folding those onto lanes 6..9 lets the nine key layout play them.
+    {
+        bool usesScratch = false;
+        bool usesSecondSide = false;
+        for (const Note& n : out.notes) {
+            if (n.lane == 0 || n.lane == 8) usesScratch = true;
+            if (n.lane >= 9) usesSecondSide = true;
+        }
+        if (usesSecondSide && !usesScratch && out.player != 3) {
+            for (Note& n : out.notes) {
+                if (n.lane >= 9 && n.lane <= 12) n.lane -= 3;
+            }
+        }
+    }
+
     std::stable_sort(out.bgaEvents.begin(), out.bgaEvents.end(),
                      [](const Chart::BgaEvent& a, const Chart::BgaEvent& b) {
                          return a.timeMs < b.timeMs;

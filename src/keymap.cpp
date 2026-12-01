@@ -7,7 +7,7 @@
 
 namespace keymap {
 
-const int kLayoutList[kLayouts] = {5, 7};
+const int kLayoutList[kLayouts] = {5, 7, 9};
 
 namespace {
 
