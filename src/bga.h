@@ -43,12 +43,12 @@ struct Player {
     // How a movie is placed on the chart clock: 0 aligns it to the song start (the
     // usual case, since movies are authored against the song), 1 starts it from its
     // own beginning when its event fires. `offsetMs` shifts it either way.
-    int syncMode = 0;
+    int syncMode = 1;
     int offsetMs = 0;
 };
 
 void init(Player& player, SDL_Renderer* renderer);
-void load(Player& player, const bms::Chart& chart, int syncMode = 0, int offsetMs = 0);
+void load(Player& player, const bms::Chart& chart, int syncMode = 1, int offsetMs = 0);
 void update(Player& player, double nowMs);
 // Guarantees something to show while a chart is still loading: the jacket when
 // present, otherwise the bundled clip on a loop.

@@ -640,7 +640,7 @@ void logLine(const char* fmt, ...) {
     }
 }
 
-constexpr const char* kSkinVersion = "23";
+constexpr const char* kSkinVersion = "24";
 
 // Copies the bundled skin to the SD card before anything reads it, otherwise the
 // first launch after a skin update loads the previous copy (and its sound paths,
