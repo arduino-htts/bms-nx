@@ -78,16 +78,28 @@ bool isUnsupportedVideo(const std::string& path) {
            endsWith(lowered, ".divx");
 }
 
+// Resolves what a #BMP / #STAGEFILE line points at. The declaration is turned
+// into a path here rather than through the keysound resolver: that one is audio
+// oriented and gives up when the exact file is missing, which is precisely the
+// case after a library has been converted (a chart says .bmp, the folder holds
+// .png).
 std::string resolveImage(const bms::Chart& chart, const std::string& declared) {
-    std::string path = bms::resolveKeysound(chart, declared);
-    if (path.empty()) return path;
+    if (declared.empty()) return std::string();
 
-    std::string lowered;
-    for (char c : path) lowered += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    auto endsWith = [](const std::string& value, const char* suffix) {
-        const size_t n = std::strlen(suffix);
-        return value.size() > n && value.compare(value.size() - n, n, suffix) == 0;
-    };
+    std::string base = chart.dir;
+    if (!base.empty() && base.back() != '/') base += '/';
+
+    std::string wanted = declared;
+    for (char& c : wanted)
+        if (c == '\\') c = '/';
+    while (!wanted.empty() && wanted.front() == '/') wanted.erase(wanted.begin());
+
+    const std::string full = base + wanted;
+    const size_t slash = full.find_last_of('/');
+    const size_t dot = full.find_last_of('.');
+    const bool hasExtension = dot != std::string::npos && (slash == std::string::npos || dot > slash);
+    const std::string stem = hasExtension ? full.substr(0, dot) : full;
+
     auto exists = [](const std::string& file) {
         if (FILE* probe = std::fopen(file.c_str(), "rb")) {
             std::fclose(probe);
@@ -95,43 +107,52 @@ std::string resolveImage(const bms::Chart& chart, const std::string& declared) {
         }
         return false;
     };
+    auto lower = [](const std::string& value) {
+        std::string out;
+        for (char c : value) out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return out;
+    };
+    auto endsWith = [](const std::string& value, const char* suffix) {
+        const size_t n = std::strlen(suffix);
+        return value.size() > n && value.compare(value.size() - n, n, suffix) == 0;
+    };
 
-    const size_t dot = path.find_last_of('.');
-    const std::string stem = (dot == std::string::npos) ? path : path.substr(0, dot);
+    const std::string lowered = lower(full);
 
-    // BGA frames are often shipped as BMP and converted, or declared as BMP while
-    // the folder actually holds PNG. Prefer the lighter format when it is there.
-    if (endsWith(lowered, ".bmp") || endsWith(lowered, ".dds") || endsWith(lowered, ".tga")) {
-        for (const char* ext : {".png", ".PNG", ".jpg", ".JPG", ".jpeg", ".JPEG"}) {
-            const std::string alternative = stem + ext;
-            if (exists(alternative)) return alternative;
+    // A playable video wins outright.
+    if (exists(full) && isVideoPath(full)) return full;
+
+    // Images: prefer the lighter format when it sits next to the declared one, so
+    // a converted library (bmp -> png) is picked up without editing charts.
+    static const char* kImages[] = {".png", ".PNG", ".jpg", ".JPG",
+                                     ".jpeg", ".JPEG", ".bmp", ".BMP"};
+    if (!hasExtension) {
+        for (const char* ext : kImages)
+            if (exists(full + ext)) return full + ext;
+    } else {
+        if (exists(full)) {
+            const bool heavy = endsWith(lowered, ".bmp") || endsWith(lowered, ".tga") ||
+                               endsWith(lowered, ".dds");
+            if (heavy) {
+                for (const char* ext : {".png", ".PNG", ".jpg", ".JPG", ".jpeg", ".JPEG"}) {
+                    const std::string alternative = stem + ext;
+                    if (exists(alternative)) return alternative;
+                }
+            }
+            if (endsWith(lowered, ".png") || endsWith(lowered, ".jpg") ||
+                endsWith(lowered, ".jpeg") || endsWith(lowered, ".bmp") ||
+                endsWith(lowered, ".tga") || endsWith(lowered, ".dds") ||
+                endsWith(lowered, ".gif"))
+                return full;
+        } else {
+            // Declared file is gone: look for the same name in another format.
+            for (const char* ext : kImages)
+                if (exists(stem + ext)) return stem + ext;
         }
     }
-    if (!exists(path)) {
-        for (const char* ext : {".png", ".PNG", ".jpg", ".JPG", ".jpeg", ".JPEG", ".bmp", ".BMP"}) {
-            const std::string alternative = stem + ext;
-            if (exists(alternative)) return alternative;
-        }
-    }
-
-    const bool image = endsWith(lowered, ".png") || endsWith(lowered, ".jpg") ||
-                       endsWith(lowered, ".jpeg") || endsWith(lowered, ".bmp") ||
-                       endsWith(lowered, ".gif") || endsWith(lowered, ".tga") ||
-                       endsWith(lowered, ".dds");
-    if (image) return path;
 
     // Anything the console cannot decode is looked up as a converted .mpg with the
     // same name before the reference is dropped.
-    const bool otherVideo =
-        endsWith(lowered, ".avi") || endsWith(lowered, ".wmv") || endsWith(lowered, ".mp4") ||
-        endsWith(lowered, ".webm") || endsWith(lowered, ".mov") || endsWith(lowered, ".mkv") ||
-        endsWith(lowered, ".flv") || endsWith(lowered, ".m4v") || endsWith(lowered, ".rm") ||
-        endsWith(lowered, ".rmvb") || endsWith(lowered, ".ts") || endsWith(lowered, ".ogv") ||
-        endsWith(lowered, ".3gp") || endsWith(lowered, ".divx") || endsWith(lowered, ".xvid");
-    if (!otherVideo) {
-        std::printf("bga: skipping unsupported file %s\n", path.c_str());
-        return std::string();
-    }
     for (const char* ext : {".mpg", ".MPG", ".mpeg", ".MPEG"}) {
         const std::string converted = stem + ext;
         if (exists(converted)) {
@@ -139,7 +160,7 @@ std::string resolveImage(const bms::Chart& chart, const std::string& declared) {
             return converted;
         }
     }
-    std::printf("bga: skipping %s (no playable version)\n", path.c_str());
+    std::printf("bga: no usable file for %s\n", full.c_str());
     return std::string();
 }
 
