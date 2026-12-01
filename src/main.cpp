@@ -1078,7 +1078,7 @@ void refreshFolderRows(App& app) {
             int maxLane = 0;
             for (const bms::Note& n : chart.notes)
                 if (n.lane > maxLane) maxLane = n.lane;
-            row.lanes = (maxLane <= 5) ? 5 : 7;
+            row.lanes = (maxLane <= 5) ? 5 : (maxLane == 9 ? 9 : 7);
         }
         // The difficulty suffix is whatever follows the song's common title.
         if (song->title.size() < row.title.size() &&
@@ -1106,14 +1106,17 @@ int rankFor(double accuracy) {
     return 7;
 }
 
-// 7to5 and 5ONLY convert a seven key chart, so they are not offered while a
-// five key (or nine key) chart is selected: cycling skips them entirely rather
-// than showing an option that would do nothing.
+// Only the modes that mean something for the highlighted chart are offered.
+// Seven key charts can use every one; five key charts have a scratch to automate
+// but nothing to convert; nine key (pop'n) charts use no scratch at all, so only
+// a fully automatic run makes sense there.
 int maxAutoModeFor(const App& app) {
     int lanes = 7;
     if (app.chartCursor >= 0 && app.chartCursor < static_cast<int>(app.folderRows.size()))
         lanes = app.folderRows[static_cast<size_t>(app.chartCursor)].lanes;
-    return (lanes == 7) ? 4 : 2;
+    if (lanes == 7) return 4;   // OFF, AUTO, A-SCR, 7to5, 5ONLY
+    if (lanes == 5) return 2;   // OFF, AUTO, A-SCR
+    return 1;                   // nine keys: only AUTO
 }
 
 void cycleAutoMode(App& app) {
@@ -1525,7 +1528,7 @@ void stepLoad(App& app) {
     if (app.autoMode == 1) {
         for (int lane = 0; lane < bms::kLaneCount; lane++) s.laneAuto[lane] = true;
         s.autoOverlay = 1;
-    } else if (app.autoMode == 2) {
+    } else if (app.autoMode == 2 && (s.laneCount == 6 || s.laneCount == 8)) {
         s.laneAuto[0] = true;
         s.laneHidden[0] = true;
         if (s.laneCount >= 16) {
