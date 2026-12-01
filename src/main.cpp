@@ -18,6 +18,7 @@
 #include <fstream>
 
 #include <dirent.h>
+#include <list>
 #include <sys/stat.h>
 #include <string>
 #include <vector>
@@ -235,6 +236,7 @@ struct App {
         std::vector<size_t> queue;
         size_t cursor = 0;
         bool finished = false;  // the session was built; stop stepping
+        int fromCache = 0;      // keysounds served from memory
         // Charts often point several #WAV ids at the same file; decoding it once
         // and copying the sample is much cheaper than reading it again.
         std::map<std::string, size_t> decoded;
@@ -1395,6 +1397,49 @@ int lanesForChart(const bms::Chart& chart) {
 
 // Prepares the loading screen: the jacket (or the bundled clip) goes up first,
 // then stepLoad() decodes a few keysounds per frame.
+// Decoded keysounds are kept between songs: a library reuses the same samples
+// across charts, and reading plus decoding them again was the bulk of the load
+// time (tens of seconds on a slow card). Copies are cheap next to an SD read.
+namespace {
+
+struct SampleCache {
+    std::map<std::string, wav::Sample> items;
+    std::list<std::string> order;  // oldest first
+    size_t bytes = 0;
+    size_t budget = 96u * 1024u * 1024u;
+
+    bool get(const std::string& path, wav::Sample& out) {
+        const auto it = items.find(path);
+        if (it == items.end()) return false;
+        out = it->second;
+        order.remove(path);
+        order.push_back(path);
+        return true;
+    }
+
+    void put(const std::string& path, const wav::Sample& sample) {
+        const size_t size = sample.pcm.size() * sizeof(int16_t);
+        if (size > budget / 4) return;  // a single huge sample is not worth caching
+        const auto inserted = items.emplace(path, sample);
+        if (!inserted.second) return;
+        order.push_back(path);
+        bytes += size;
+
+        while (bytes > budget && !order.empty()) {
+            const std::string oldest = order.front();
+            order.pop_front();
+            const auto it = items.find(oldest);
+            if (it == items.end()) continue;
+            bytes -= it->second.pcm.size() * sizeof(int16_t);
+            items.erase(it);
+        }
+    }
+};
+
+SampleCache g_sampleCache;
+
+}  // namespace
+
 void beginLoad(App& app) {
     App::Loader& l = app.loader;
     l.chart = app.chart;
@@ -1441,10 +1486,15 @@ void stepLoad(App& app) {
             const auto seen = l.decoded.find(path);
             if (seen != l.decoded.end() && seen->second < l.sounds.size()) {
                 l.sounds[id] = l.sounds[seen->second];  // same file, reuse the decode
+                l.fromCache++;
+            } else if (g_sampleCache.get(path, l.sounds[id])) {
+                l.decoded.emplace(path, id);
+                l.fromCache++;
             } else {
                 std::string err;
                 if (wav::load(path, l.sounds[id], err)) {
                     l.decoded.emplace(path, id);
+                    g_sampleCache.put(path, l.sounds[id]);
                 } else {
                     l.failed++;
                 }
@@ -1589,9 +1639,9 @@ void stepLoad(App& app) {
                 laneNotes[2], laneNotes[3], laneNotes[4], laneNotes[5], laneNotes[6],
                 laneNotes[7], laneNotes[8], app.autoMode, s.laneCount);
     }
-    logLine("play: %d keysounds loaded, %d failed, %d unique files, %.1f ms",
+    logLine("play: %d keysounds loaded, %d failed, %d unique files, %d from cache, %.1f ms",
             static_cast<int>(l.queue.size() - l.failed), static_cast<int>(l.failed),
-            static_cast<int>(l.decoded.size()),
+            static_cast<int>(l.decoded.size()), l.fromCache,
             static_cast<double>(SDL_GetTicks()) - l.startedMs);
 
     if (!audio::init()) {
