@@ -1404,6 +1404,7 @@ void beginLoad(App& app) {
         if (!l.chart.wavPaths[id].empty()) l.queue.push_back(id);
     l.cursor = 0;
     l.failed = 0;
+    l.decoded.clear();  // indices refer to this song's sounds, not the last one's
     l.error.clear();
     l.finished = false;
     l.startedMs = static_cast<double>(SDL_GetTicks());
@@ -1438,7 +1439,7 @@ void stepLoad(App& app) {
         const std::string path = bms::resolveKeysound(l.chart, declared);
         if (!path.empty()) {
             const auto seen = l.decoded.find(path);
-            if (seen != l.decoded.end()) {
+            if (seen != l.decoded.end() && seen->second < l.sounds.size()) {
                 l.sounds[id] = l.sounds[seen->second];  // same file, reuse the decode
             } else {
                 std::string err;

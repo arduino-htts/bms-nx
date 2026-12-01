@@ -353,7 +353,11 @@ SDL_Texture* textureFor(Player& player, int bmp, double nowMs) {
         if (player.currentBmp != bmp || !player.videoActive) {
             player.currentBmp = bmp;
             player.current = nullptr;
-            if (!startVideo(player, path, nowMs))
+            // A chart's movie is authored against the song timeline, even when the
+            // first event that selects it is a measure or two in: align it to the
+            // chart clock instead of starting it from its own beginning, otherwise
+            // everything after that point runs late.
+            if (!startVideo(player, path, 0.0))
                 std::printf("bga: cannot decode %s\n", path.c_str());
         }
         return nullptr;  // drawn from videoTexture
