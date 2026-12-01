@@ -108,6 +108,7 @@ struct PlaySession {
     size_t cursor = 0;                // next BGM event to trigger
     double zeroMs = 0.0;              // audio position mapped to chart time 0
     double nowMs = 0.0;
+    double wallMs = 0.0;   // audio clock without stop compensation
     std::string error;
 
     // Judgement state
@@ -639,7 +640,7 @@ void logLine(const char* fmt, ...) {
     }
 }
 
-constexpr const char* kSkinVersion = "22";
+constexpr const char* kSkinVersion = "23";
 
 // Copies the bundled skin to the SD card before anything reads it, otherwise the
 // first launch after a skin update loads the previous copy (and its sound paths,
@@ -1548,7 +1549,7 @@ void beginLoad(App& app) {
     // Bindings follow the chart's mode, so a 5 key chart uses the 5 key set.
     keymap::setLayout(app.keys, l.laneCount == 6 ? 5 : (l.laneCount == 10 ? 9 : 7));
 
-    bga::load(app.bgaPlayer, l.chart);
+    bga::load(app.bgaPlayer, l.chart, app.skin.bgaSyncMode, app.skin.bgaOffsetMs);
     // No video here: the loading screen shows a static image only. The looped
     // fallback clip is reserved for charts that have no BGA at all.
     app.screen = Screen::Loading;
@@ -1737,7 +1738,8 @@ void stepLoad(App& app) {
     app.play = std::move(s);
     app.playValid = true;
     app.loader.finished = true;
-    bga::load(app.bgaPlayer, app.play.chart);  // restart the BGA clock for the song
+    bga::load(app.bgaPlayer, app.play.chart, app.skin.bgaSyncMode,  // BGA clock
+              app.skin.bgaOffsetMs);
     startBlackFade(app, static_cast<int>(Screen::Play), kActionNone);
 }
 
@@ -1981,6 +1983,7 @@ void updatePlay(App& app) {
             if (wall >= window.first) frozen += window.second;
         p.stopOffsetMs = frozen;
         p.nowMs = wall - frozen;
+        p.wallMs = wall;
     }
 
     // Running out of gauge ends the song immediately.
@@ -1994,7 +1997,9 @@ void updatePlay(App& app) {
         finishPlay(app);
         return;
     }
-    bga::update(app.bgaPlayer, p.nowMs);
+    // A movie is usually authored against real time, so it can follow the audio
+    // clock even while a #STOP freezes the chart.
+    bga::update(app.bgaPlayer, app.skin.bgaClockReal ? p.wallMs : p.nowMs);
 
     // Every few seconds, say whether audio is actually being produced.
     if (p.nowMs > p.loggedMs + 3000.0) {

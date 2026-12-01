@@ -364,7 +364,11 @@ SDL_Texture* textureFor(Player& player, int bmp, double nowMs) {
             // first event that selects it is a measure or two in: align it to the
             // chart clock instead of starting it from its own beginning, otherwise
             // everything after that point runs late.
-            if (!startVideo(player, path, 0.0))
+            // Song alignment starts the decode at the offset into the song; event
+            // alignment starts it where the event fired, shifted by the offset.
+            const double startMs = (player.syncMode == 1) ? (nowMs - player.offsetMs)
+                                                          : player.offsetMs;
+            if (!startVideo(player, path, startMs))
                 std::printf("bga: cannot decode %s\n", path.c_str());
         }
         return nullptr;  // drawn from videoTexture
@@ -393,8 +397,10 @@ void init(Player& player, SDL_Renderer* renderer) {
     player.renderer = renderer;
 }
 
-void load(Player& player, const bms::Chart& chart) {
+void load(Player& player, const bms::Chart& chart, int syncMode, int offsetMs) {
     shutdown(player);
+    player.syncMode = syncMode;
+    player.offsetMs = offsetMs;
     player.chart = &chart;
     player.cursor = 0;
     player.current = nullptr;

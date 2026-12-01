@@ -198,6 +198,9 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
     out.laneWidth = asInt(ini, "layout.lane_width", out.laneWidth);
     out.scratchWidth = asInt(ini, "layout.scratch_width", out.scratchWidth);
     out.noteHeight = asInt(ini, "layout.note_height", out.noteHeight);
+    out.bgaSyncMode = (asString(ini, "play.bga_sync") == "event") ? 1 : 0;
+    out.bgaOffsetMs = asInt(ini, "play.bga_offset_ms", 0);
+    out.bgaClockReal = (asString(ini, "play.bga_clock") == "real");
     out.scrollX = asInt(ini, "select.scroll_x", out.scrollX);
     out.scrollY = asInt(ini, "select.scroll_y", out.scrollY);
     out.scrollW = asInt(ini, "select.scroll_w", out.scrollW);

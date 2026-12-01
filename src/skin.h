@@ -37,6 +37,11 @@ struct Skin {
     int laneWidth = 44;     // one key column
     int scratchWidth = 72;  // the scratch column is wider
     int noteHeight = 20;    // taken from note.png so art is not stretched
+
+    // Movie placement: 0 = aligned to the song clock, 1 = starts with its event.
+    int bgaSyncMode = 0;
+    int bgaOffsetMs = 0;
+    bool bgaClockReal = false;  // follow the audio clock instead of the chart clock
     // Scroll indicator drawn on the list and detail screens.
     int scrollX = 1244;
     int scrollY = 110;
