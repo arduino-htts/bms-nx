@@ -33,6 +33,9 @@ void drawTextAligned(SDL_Renderer* r, int x, int y, int scale, Align align, cons
 
 int textWidth(const std::string& text, int scale);
 
+// Dark halo behind every glyph, so white text stays readable over artwork.
+void setOutline(bool enabled);
+
 // Cell height in pixels at scale 1.
 int lineHeight();
 

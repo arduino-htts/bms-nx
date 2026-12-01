@@ -13,6 +13,7 @@ namespace font {
 namespace {
 
 SDL_Texture* g_atlas = nullptr;
+bool g_outline = true;  // dark halo behind the glyphs, on by default
 bool g_ready = false;
 char g_status[64] = "MISSING";
 
@@ -147,7 +148,9 @@ void uploadBands(SDL_Texture* tex, const std::vector<unsigned char>& bits, bool 
                             (x % 2 == 0) ? (byte >> 4) : (byte & 0x0F);
                         level = static_cast<unsigned char>(nibble * 17);
                     }
-                    dst[x] = (static_cast<uint32_t>(level) << 24);
+                    // White RGB, coverage in alpha: the draw path multiplies by a
+                    // colour mod, and black RGB would swallow it entirely.
+                    dst[x] = (static_cast<uint32_t>(level) << 24) | 0x00FFFFFFu;
                 }
             }
             SDL_UpdateTexture(tex, &area, band.data(), kWidth * static_cast<int>(sizeof(uint32_t)));
@@ -158,6 +161,8 @@ void uploadBands(SDL_Texture* tex, const std::vector<unsigned char>& bits, bool 
 }  // namespace
 
 const char* statusText() { return g_status; }
+
+void setOutline(bool enabled) { g_outline = enabled; }
 
 bool init(SDL_Renderer* renderer) {
     std::vector<unsigned char> bits;
@@ -220,6 +225,18 @@ void drawText(SDL_Renderer* r, int x, int y, int scale, const std::string& text,
             if (slot >= 0) {
                 SDL_Rect src{(slot % kCols) * kCell, (slot / kCols) * kCell, kCell, kCell};
                 SDL_Rect dst{cx, y, advance, advance};
+                // A thin dark outline keeps white text readable on top of the
+                // artwork; drawn as four diagonal passes underneath the glyph.
+                if (g_outline) {
+                    SDL_SetTextureColorMod(g_atlas, 0, 0, 0);
+                    SDL_SetTextureAlphaMod(g_atlas, static_cast<Uint8>(aa * 200 / 255));
+                    const int d = std::max(1, scale / 2);
+                    const int offsets[4][2] = {{-d, -d}, {d, -d}, {-d, d}, {d, d}};
+                    for (const auto& off : offsets) {
+                        SDL_Rect shadow{dst.x + off[0], dst.y + off[1], dst.w, dst.h};
+                        SDL_RenderCopy(r, g_atlas, &src, &shadow);
+                    }
+                }
                 SDL_SetTextureColorMod(g_atlas, rr, gg, bb);
                 SDL_SetTextureAlphaMod(g_atlas, aa);
                 SDL_RenderCopy(r, g_atlas, &src, &dst);

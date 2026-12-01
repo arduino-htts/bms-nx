@@ -166,22 +166,28 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
         return false;
     }
 
-    auto soundKey = [&](const char* key) -> std::string {
-        // Keys normally live under [sounds]; a stray "sounds.x" written inside
-        // another section still works, because a silent menu is worse than a
-        // permissive lookup.
+    // A sound is looked up in the ini, then by its conventional file name, so a
+    // skin that simply drops the wavs in place still works.
+    auto soundPath = [&](const char* key, const char* fallbackFile) -> std::string {
         std::string value = asString(ini, key);
         if (value.empty() && std::string(key).rfind("sounds.", 0) == 0)
             value = asString(ini, key + 7);
-        if (value.empty()) return "";
-        if (value[0] == '/') return value;
-        return dir + "/" + value;
+        if (!value.empty()) {
+            if (value[0] == '/') return value;
+            return dir + "/" + value;
+        }
+        const std::string guess = dir + "/" + fallbackFile;
+        if (FILE* probe = std::fopen(guess.c_str(), "rb")) {
+            std::fclose(probe);
+            return guess;
+        }
+        return "";
     };
-    out.menuBgmPath = soundKey("sounds.menu_bgm");
-    out.cursorPath = soundKey("sounds.cursor");
-    out.clearPath = soundKey("sounds.clear");
-    out.failPath = soundKey("sounds.fail");
-    out.gameoverPath = soundKey("sounds.gameover");
+    out.menuBgmPath = soundPath("sounds.menu_bgm", "menu_bgm.wav");
+    out.cursorPath = soundPath("sounds.cursor", "cursor.wav");
+    out.clearPath = soundPath("sounds.clear", "clear.wav");
+    out.failPath = soundPath("sounds.fail", "fail.wav");
+    out.gameoverPath = soundPath("sounds.gameover", "gameover.wav");
     out.clearLoop = asString(ini, "sounds.clear_loop") == "1";
     out.failLoop = asString(ini, "sounds.fail_loop") == "1";
 

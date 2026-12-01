@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cctype>
+#include <cstdarg>
 #include <cstring>
 #include <random>
 #include <cstdio>
@@ -572,6 +573,26 @@ void renderScanning(App& app) {
 
 // Version of the bundled skin. Bump this whenever romfs/skins/default changes;
 // the SD copy is replaced when the numbers differ.
+// Appends to a log next to the NRO as well as stdout: on the console stdout goes
+// nowhere unless nxlink is attached, which makes audio problems invisible.
+void logLine(const char* fmt, ...) {
+    char buffer[512];
+    va_list args;
+    va_start(args, fmt);
+    std::vsnprintf(buffer, sizeof buffer, fmt, args);
+    va_end(args);
+    std::printf("%s\n", buffer);
+#ifdef __SWITCH__
+    const char* path = "sdmc:/switch/bms-nx/bms-nx.log";
+#else
+    const char* path = "bms-nx.log";
+#endif
+    if (FILE* f = std::fopen(path, "a")) {
+        std::fprintf(f, "%s\n", buffer);
+        std::fclose(f);
+    }
+}
+
 constexpr const char* kSkinVersion = "18";
 
 // Copies the bundled skin to the SD card before anything reads it, otherwise the
@@ -713,8 +734,10 @@ void updateMenuBgm(App& app, bool wanted) {
         return;
     }
     if (app.bgmEndMs - 30.0 <= now) {
+        const bool first = app.bgmEndMs <= 0.0;
         audio::trigger(&app.menuBgm, 1.0f, true);
         app.bgmEndMs = now + len;
+        if (first) logLine("menu bgm: started, %.1f s", len / 1000.0);
     }
 }
 
@@ -2483,10 +2506,18 @@ bool init(App& app, const std::string& root) {
 
     // Skin sounds: missing files simply leave the sample empty.
     auto loadCue = [&](const std::string& path, wav::Sample& sample) {
-        if (path.empty()) return;
+        if (path.empty()) {
+            logLine("sound: no path given (missing key and no default file)");
+            return;
+        }
         std::string err;
-        if (!wav::load(path, sample, err)) std::printf("sound: %s\n", err.c_str());
+        if (!wav::load(path, sample, err)) {
+            logLine("sound: %s", err.c_str());
+        } else {
+            logLine("sound: %s loaded, %d frames", path.c_str(), sample.frames);
+        }
     };
+    logLine("skin: dir=%s menu_bgm='%s'", app.skin.dir.c_str(), app.skin.menuBgmPath.c_str());
     loadCue(app.skin.menuBgmPath, app.menuBgm);
     loadCue(app.skin.cursorPath, app.cursorSnd);
     loadCue(app.skin.clearPath, app.clearSnd);
