@@ -10,7 +10,7 @@ namespace judge {
 enum class Result { Perfect, Great, Good, Bad, Poor };
 
 struct Windows {
-    double perfect = 20.0;  // +/- ms
+    double perfect = 22.0;  // +/- ms
     double great = 45.0;
     double good = 65.0;
     double bad = 80.0;
@@ -29,7 +29,7 @@ inline Windows easyWindows() {
 
 inline Windows hardWindows() {
     Windows w;
-    w.perfect = 16.0;
+    w.perfect = 18.0;
     w.great = 40.0;
     w.good = 60.0;
     w.bad = 74.0;

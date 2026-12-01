@@ -435,8 +435,8 @@ void testBase36WavIds() {
 void testJudgementWindows() {
     using judge::Result;
     check(judge::classify(0.0) == Result::Perfect, "dead on is perfect");
-    check(judge::classify(-19.0) == Result::Perfect, "early 19 ms is perfect");
-    check(judge::classify(21.0) == Result::Great, "21 ms late is great");
+    check(judge::classify(-21.0) == Result::Perfect, "early 21 ms is perfect");
+    check(judge::classify(23.0) == Result::Great, "23 ms late is great");
     check(judge::classify(-44.0) == Result::Great, "44 ms early is great");
     check(judge::classify(60.0) == Result::Good, "60 ms is good");
     check(judge::classify(75.0) == Result::Bad, "75 ms is bad");
@@ -667,6 +667,36 @@ void testBpmIndexChannel() {
           std::to_string(c.bpmChanges.size()));
 }
 
+
+// #LNOBJ: the marked object is the tail of a long note, so the note before it in
+// the same lane is the head and the marker is neither played nor counted.
+void testLongNoteObj() {
+    const char* text =
+        "#BPM 120\n"
+        "#LNOBJ ZZ\n"
+        "#WAV01 hit\n"
+        "#WAVZZ tail\n"
+        "#00111:0100000000000000\n"
+        "#00111:00000000000000ZZ\n"   // different line, same lane: pairs with the note above
+        "#00112:0100\n";
+    bms::Chart c = parseOk(text, "chart with #LNOBJ parses");
+
+    int laneOne = 0;
+    int longNotes = 0;
+    for (const bms::Note& n : c.notes) {
+        if (n.lane == 1) laneOne++;
+        if (n.longNote) longNotes++;
+    }
+    check(laneOne == 1, "the marker is not a note of its own", std::to_string(laneOne));
+    check(longNotes == 1, "the note before the marker became a long note", std::to_string(longNotes));
+    check(c.lnObj != 0, "#LNOBJ was read");
+
+    bool markerPlayed = false;
+    for (const bms::Note& n : c.notes)
+        if (n.wav == c.lnObj && n.lane == 1) markerPlayed = true;
+    check(!markerPlayed, "the marker keysound is not triggered");
+}
+
 }  // namespace
 
 int main() {
@@ -692,6 +722,7 @@ int main() {
     testScrollChannel();
     testBgaFraction();
     testBpmIndexChannel();
+    testLongNoteObj();
     testStopChannel();
     testKeymapRoundTrip();
 

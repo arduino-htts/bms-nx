@@ -75,6 +75,9 @@ struct Chart {
     std::vector<BgaEvent> bgaEvents;
     double lengthMs = 0.0;               // end of the last measure
     int scoredNoteCount = 0;             // notes with lane >= 0
+    // #LNOBJ: an object that marks the end of a long note. The note before it in
+    // the same lane becomes the head, and the marker itself is not a note.
+    int lnObj = 0;
 
     // Keysound indices actually referenced, so the loader can skip unused files.
     std::vector<int> usedWavs;

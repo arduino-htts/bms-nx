@@ -223,6 +223,7 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
         else if (cmd == "PLAYLEVEL") out.playLevel = std::atoi(arg.c_str());
         else if (cmd == "DIFFICULTY") out.difficulty = std::atoi(arg.c_str());
         else if (cmd == "RANK") out.rank = std::atoi(arg.c_str());
+        else if (cmd == "LNOBJ") out.lnObj = pairValue(arg.c_str(), out.base);
         else if (cmd == "PLAYER") out.player = std::atoi(arg.c_str());
         else if (cmd == "TOTAL") out.total = std::atoi(arg.c_str());
         else if (cmd == "SUBARTIST") out.subartist = arg;
@@ -503,6 +504,27 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
             } else {
                 inLongNote[n.lane] = false;
             }
+        }
+        out.notes.swap(kept);
+    }
+
+    // #LNOBJ works the other way round: the marker object is the *tail*, so the
+    // note before it in the same lane becomes a long note and the marker is
+    // dropped - it is an end marker, not a key to press.
+    if (out.lnObj > 0) {
+        std::vector<Note> kept;
+        kept.reserve(out.notes.size());
+        int lastInLane[bms::kLaneCount];
+        for (int& slot : lastInLane) slot = -1;
+        for (const Note& n : out.notes) {
+            if (n.lane >= 0 && n.lane < bms::kLaneCount && n.wav == out.lnObj) {
+                const int prev = lastInLane[n.lane];
+                if (prev >= 0) kept[static_cast<size_t>(prev)].longNote = true;
+                continue;
+            }
+            if (n.lane >= 0 && n.lane < bms::kLaneCount)
+                lastInLane[n.lane] = static_cast<int>(kept.size());
+            kept.push_back(n);
         }
         out.notes.swap(kept);
     }
