@@ -574,8 +574,8 @@ namespace BmsOptimizer
                 string temporary = input + ".tmp.mpg";
                 string args = string.Format(CultureInfo.InvariantCulture,
                     "-y -v error -i \"{0}\" -c:v mpeg1video -b:v {1}k -maxrate {1}k " +
-                    "-bufsize {2}k -r 25 -vf \"scale=640:480:force_original_aspect_ratio=decrease," +
-                    "pad=640:480:(ow-iw)/2:(oh-ih)/2,setsar=1\" -pix_fmt yuv420p -an " +
+                    "-bufsize {2}k -vf \"fps=25,scale=640:480:force_original_aspect_ratio=decrease," +
+                    "pad=640:480:(ow-iw)/2:(oh-ih)/2,setsar=1\" -pix_fmt yuv420p -an -r 25 " +
                     "-f mpeg1video \"{3}\"",
                     input, (int)_bitrate.Value, (int)_bitrate.Value * 2, temporary);
 

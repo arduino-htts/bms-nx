@@ -12,15 +12,25 @@ Windows with the .NET Framework 4 (built in on Windows 7 and later).
 FFmpeg is needed for video, repair and audio: put ffmpeg.exe next to
 BmsOptimizer.exe, or have it on PATH. The tool finds it automatically.
 
-What it does
-------------
-BGA video      AVI / WMV / MP4 / MOV / MKV / WEBM -> MPEG-1 elementary stream.
-               Bitrate 1200 kbps and max width 640 are good defaults; the image is
-               never upscaled and the aspect ratio is kept.
-Repair         Existing .mpg / .mpeg files that are MPEG-2, or that are program
-               streams (pack headers in front of the video), are decoded and
-               rewritten as raw MPEG-1. The console decodes only that, and a
-               program stream shows up as noise otherwise.
+One-click BGA
+-------------
+The button at the bottom is the fastest way to make a library playable:
+
+  every video in the folder (AVI, WMV, MP4, MOV, MKV, WEBM and existing MPG)
+  is re-encoded as 25 fps, 480p, 4:3, MPEG-1 elementary stream, no audio track,
+  and the source file is deleted afterwards.
+
+That is exactly what the console decodes, and it also shrinks the files a lot, so
+BGA-heavy charts stop stuttering and keysounds stay in time. Run it once on a
+freshly downloaded library.
+
+The other options
+-----------------
+BGA video      AVI / WMV / MP4 / MOV / MKV / WEBM -> MPEG-1, bitrate and width as
+               set above; a .mpg already sitting next to the source wins.
+Repair         Existing .mpg / .mpeg that is MPEG-2, or a program stream (pack
+               headers in front of the video), is decoded and rewritten as raw
+               MPEG-1. Program streams otherwise show up as noise.
 Images         BMP and TGA become PNG; images wider than "max width" are scaled
                down; oversized JPEG is re-encoded at the given quality.
 Keysounds      WAV -> OGG (libvorbis). The player prefers .ogg over .wav, which
@@ -29,10 +39,10 @@ Keysounds      WAV -> OGG (libvorbis). The player prefers .ogg over .wav, which
 How to use
 ----------
 1. Pick the folder that holds your songs (the one with the song folders inside).
-2. Leave the four options ticked as you want them.
+2. Either press the one-click BGA button, or tick the options you want and press
+   Start.
 3. Tick "delete originals" if you want the space back. Only files that were
-   successfully replaced are removed, and "repair" always replaces in place.
-4. Start. The log lists every file it touched and its before/after size.
+   successfully replaced are removed.
 
 Command line
 ------------
@@ -43,7 +53,8 @@ BmsOptimizer.exe --selftest      prints where ffmpeg was found
 
 Notes
 -----
-* Video that already has a converted .mpg beside it is skipped, so the tool can be
-  re-run safely.
-* Keysound conversion writes .ogg next to the .wav; the original can be deleted.
 * Repair rewrites the .mpg itself and keeps the name, so charts keep working.
+* The one-click button always replaces the source, because a second copy of a
+  480p file next to a 720p original helps nobody.
+* A converted video keeps the name the chart expects; only the extension becomes
+  .mpg, and the player looks for exactly that.
