@@ -616,6 +616,32 @@ void testStopChannel() {
     std::remove(path);
 }
 
+
+// A BGA object is a note: it can sit at any slot inside a measure, not only at
+// the measure line, and several of them can share one measure.
+void testBgaFraction() {
+    const char* text =
+        "#BPM 120\n"
+        "#BMP01 a.png\n"
+        "#BMP02 b.png\n"
+        "#00111:01\n"          // a note so the chart is valid
+        "#00104:00000002\n"    // four slots, object in the last one = 3/4 of measure 1
+        "#00204:0102\n";       // two slots, objects at 0 and 1/2 of measure 2
+    bms::Chart c = parseOk(text, "fractional BGA chart parses");
+
+    check(c.bgaEvents.size() == 3, "three BGA objects", std::to_string(c.bgaEvents.size()));
+    if (c.bgaEvents.size() == 3) {
+        const double measure = 2000.0;  // 120 BPM, 4/4
+        check(std::abs(c.bgaEvents[0].timeMs - (measure + measure * 0.75)) < 1.0,
+              "object at 3/4 of measure 1", std::to_string(c.bgaEvents[0].timeMs));
+        check(std::abs(c.bgaEvents[1].timeMs - (2 * measure)) < 1.0,
+              "object on the measure 2 line", std::to_string(c.bgaEvents[1].timeMs));
+        check(std::abs(c.bgaEvents[2].timeMs - (2 * measure + measure * 0.5)) < 1.0,
+              "object at 1/2 of measure 2", std::to_string(c.bgaEvents[2].timeMs));
+        check(c.bgaEvents[0].bmp == 2, "first object is #BMP02");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -639,6 +665,7 @@ int main() {
     testBgaAndTextHeaders();
     testLibraryCache();
     testScrollChannel();
+    testBgaFraction();
     testStopChannel();
     testKeymapRoundTrip();
 
