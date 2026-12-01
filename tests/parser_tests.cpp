@@ -642,6 +642,31 @@ void testBgaFraction() {
     }
 }
 
+
+// Channel 08 names a #BPMxx definition; reading the id as the tempo itself turned
+// every declared tempo change into nonsense.
+void testBpmIndexChannel() {
+    const char* text =
+        "#BPM 120\n"
+        "#BPM01 60\n"
+        "#BPM02 240\n"
+        "#00008:01\n"      // measure 0: switch to 60 BPM through channel 08
+        "#00108:02\n"      // measure 1: back to 240
+        "#00111:01\n";     // a note, so the chart counts as playable
+    bms::Chart c = parseOk(text, "chart with #BPMxx parses");
+
+    bool sawSlow = false;
+    bool sawFast = false;
+    for (const auto& change : c.bpmChanges) {
+        if (std::abs(change.bpm - 60.0) < 0.001) sawSlow = true;
+        if (std::abs(change.bpm - 240.0) < 0.001) sawFast = true;
+    }
+    check(sawSlow, "channel 08 resolves #BPM01 to 60");
+    check(sawFast, "channel 08 resolves #BPM02 to 240");
+    check(c.bpmChanges.size() >= 2, "tempo changes are recorded",
+          std::to_string(c.bpmChanges.size()));
+}
+
 }  // namespace
 
 int main() {
@@ -666,6 +691,7 @@ int main() {
     testLibraryCache();
     testScrollChannel();
     testBgaFraction();
+    testBpmIndexChannel();
     testStopChannel();
     testKeymapRoundTrip();
 

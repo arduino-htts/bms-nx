@@ -40,7 +40,9 @@ struct Chart {
     double bpm = 130.0;  // initial BPM
     int playLevel = 0;
     int difficulty = 0;  // 0..5 (-1 for unknown is mapped to 0)
-    int rank = 3;
+    // #RANK: 0 VERY HARD, 1 HARD, 2 NORMAL, 3 EASY, 4 VERY EASY. Charts that say
+    // nothing are judged NORMAL.
+    int rank = 2;
     int player = 1;
     int total = 0;
     int base = 36;  // #BASE: 36 (0-9A-Z) or 62 (0-9A-Za-z)

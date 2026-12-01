@@ -282,9 +282,17 @@ bool parseText(const std::string& text, const std::string& path, Chart& out, std
                 double frac = static_cast<double>(i) / static_cast<double>(pairs);
                 double value = 0.0;
                 if (ch == "03") {
+                    // Channel 03 carries the tempo itself, as two hexadecimal digits.
                     value = static_cast<double>(pairValue(rl.data.c_str() + i * 2, 16));
                 } else {
-                    value = static_cast<double>(pairValue(rl.data.c_str() + i * 2, out.base));
+                    // Channel 08 carries the *id* of a #BPMxx definition, so it has
+                    // to be looked up: reading the id as a tempo (1, 2, 3 ...) is
+                    // what made declared tempo changes sound like nonsense.
+                    const int index = static_cast<int>(pairValue(rl.data.c_str() + i * 2, out.base));
+                    if (index > 0) {
+                        const auto it = bpmByIndex.find(index);
+                        if (it != bpmByIndex.end()) value = it->second;
+                    }
                 }
                 if (value > 0.0) m.bpmEvents.emplace_back(frac, value);
             }

@@ -175,7 +175,11 @@ struct App {
     // Play options chosen on the detail screen.
     int speedIdx = 2;    // 1.0 .. 3.0
     int randomMode = 0;  // 0 off, 1 mirror, 2 random
-    int gaugeMode = 0;   // 0 normal, 1 easy, 2 hard, 3 off (no death, no score)
+    // 0 LIFE (the ez2 style bar), 1 NORMAL (the LR2/IIDX groove bar, pass at 80%
+    // when the song ends, red above 80% and blue below), 2 OFF (never fails,
+    // never scores). The judgement windows come from the chart's #RANK instead.
+    int gaugeMode = 0;
+    bool bgaEnabled = true;  // R3 turns the BGA off, leaving the jacket
     // Effects, cycled on the detail screen: 0 OFF, 1 MIRROR, 2 RANDOM,
     // 3 S-RANDOM, 4 FAD1, 5 FAD2, 6 FADE.
     int lastButton = -1;
@@ -293,6 +297,8 @@ struct App {
         std::string diffName;
         int level = 0;
         int difficulty = 0;
+        int rank = 2;   // #RANK the chart declared
+        int gauge = 0;  // bar the run used
     } result;
     PlaySession play;
 
@@ -377,11 +383,33 @@ const char* effectShortName(int mode) {
     }
 }
 
+// 0 LIFE (ez2 style), 1 NORMAL (LR2/IIDX groove bar), 2 OFF (never fails).
 const char* gaugeName(int mode) {
     switch (mode) {
-        case 1: return "EASY";
-        case 2: return "HARD";
-        default: return "NORMAL";
+        case 1: return "NORMAL";
+        case 2: return "OFF";
+        default: return "LIFE";
+    }
+}
+
+void gaugeColorOf(int mode, Uint8& r, Uint8& g, Uint8& b) {
+    if (mode == 1) {
+        r = 0x00; g = 0xED; b = 0xF6;  // #00EDF6
+    } else if (mode == 2) {
+        r = 0x70; g = 0x70; b = 0x70;  // #707070
+    } else {
+        r = 0x00; g = 0xEC; b = 0xBD;  // #00ECBD
+    }
+}
+
+// Green through blue to red as the chart's #RANK gets stricter.
+void judgeColorOf(int rank, Uint8& r, Uint8& g, Uint8& b) {
+    if (rank >= 3) {
+        r = 0x4C; g = 0xE0; b = 0x6A;
+    } else if (rank <= 1) {
+        r = 0xF2; g = 0x4B; b = 0x4B;
+    } else {
+        r = 0x4B; g = 0x9B; b = 0xF2;
     }
 }
 
@@ -1231,16 +1259,17 @@ void renderInfo(App& app) {
     else if (app.autoMode == 4) autoText = "5ONLY";
 
     const char* effect = effectShortName(app.randomMode);
-    const char* gauge = (app.gaugeMode == 1) ? "EZ"
-                        : (app.gaugeMode == 2) ? "HD"
-                        : (app.gaugeMode == 3) ? "OFF"
-                                               : "NM";
+    const char* gauge = gaugeName(app.gaugeMode);
+    Uint8 gaugeR = 0;
+    Uint8 gaugeG = 0;
+    Uint8 gaugeB = 0;
+    gaugeColorOf(app.gaugeMode, gaugeR, gaugeG, gaugeB);
 
     const Slot slots[5] = {
         {66, speedText, 235, 240, 255},
         {173, autoText, 235, 240, 255},
         {282, effect, 235, 240, 255},
-        {389, gauge, 235, 240, 255},
+        {389, gauge, gaugeR, gaugeG, gaugeB},
         {496, std::to_string(level), lr, lg, lb},
     };
     for (int i = 0; i < 5; i++) {
@@ -1339,6 +1368,19 @@ void renderResult(App& app) {
     std::snprintf(score, sizeof score, "%d", app.result.exScore);
     font::drawText(app.renderer, 300, 664, 2, score, 240, 245, 255);
 
+    // What the run was judged with: the chart's strictness in its own colour, then
+    // the bar in use. The score itself is the same arithmetic in every mode.
+    {
+        Uint8 jr = 0, jg = 0, jb = 0;
+        judgeColorOf(app.result.rank, jr, jg, jb);
+        Uint8 gr = 0, gg = 0, gb = 0;
+        gaugeColorOf(app.result.gauge, gr, gg, gb);
+        const int left = 300 + font::textWidth(score, 2) + 24;
+        font::drawText(app.renderer, left, 668, 1, judge::rankName(app.result.rank), jr, jg, jb);
+        const int w = font::textWidth(judge::rankName(app.result.rank), 1);
+        font::drawText(app.renderer, left + w + 14, 668, 1, gaugeName(app.result.gauge), gr, gg, gb);
+    }
+
     const int rank = rankFor(app.result.accuracy);
     if (sk.loaded && sk.rankGlyph[rank]) {
         // Native aspect: each glyph is drawn at its own width.
@@ -1363,6 +1405,35 @@ void renderResult(App& app) {
 }
 
 // ---------------------------------------------------------------------- play
+
+
+
+// The song's own artwork, used as the backdrop when the BGA is switched off.
+// V on a keyboard, R3 on the pad: the BGA can be switched off mid-song, which
+// leaves the jacket behind the notes.
+void toggleBga(App& app) {
+    app.bgaEnabled = !app.bgaEnabled;
+    logLine("play: BGA %s", app.bgaEnabled ? "on" : "off");
+}
+
+void drawPlayJacket(App& app) {
+    SDL_Texture* art = app.jacket ? app.jacket : app.jacketPrev;
+    if (art) {
+        int w = 0;
+        int h = 0;
+        SDL_QueryTexture(art, nullptr, nullptr, &w, &h);
+        if (w > 0 && h > 0) {
+            const double scale = std::max(static_cast<double>(kWidth) / w,
+                                          static_cast<double>(kHeight) / h);
+            const int dw = static_cast<int>(w * scale);
+            const int dh = static_cast<int>(h * scale);
+            skin::draw(app.renderer, art,
+                       skin::Rect{(kWidth - dw) / 2, (kHeight - dh) / 2, dw, dh});
+            return;
+        }
+    }
+    drawRect(app.renderer, 0, 0, kWidth, kHeight, 8, 10, 16);
+}
 
 judge::Windows g_windows;
 
@@ -1595,6 +1666,8 @@ void stepLoad(App& app) {
 
     // Done: hand the decoded samples to a play session.
     PlaySession s;
+    // LIFE holds a full bar; the groove bar starts low and has to be earned.
+    s.gauge = (app.gaugeMode == 1) ? 22.0f : 100.0f;
     s.chart = std::move(l.chart);
 
     // Lane randomisation happens before the per-lane index is built, otherwise
@@ -1804,12 +1877,9 @@ void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound, boo
     }
 
     p.counts[static_cast<int>(r)]++;
-    // The gauges trade timing and risk against score: easy judges wide but pays
-    // half, hard keeps the normal windows and drains twice as fast for double.
-    double multiplier = 1.0;
-    if (app.gaugeMode == 1) multiplier = 0.5;
-    else if (app.gaugeMode == 2) multiplier = 2.0;
-    p.exScoreF += static_cast<double>(judge::exScore(r)) * multiplier;
+    // The score never changes: the strictness and the bar are labels on top of the
+    // same arithmetic, never a multiplier.
+    p.exScoreF += static_cast<double>(judge::exScore(r));
     p.exScore = static_cast<int>(std::lround(p.exScoreF));
     if (judge::breaksCombo(r)) p.combo = 0;
     else {
@@ -1817,22 +1887,22 @@ void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound, boo
         if (p.combo > p.maxCombo) p.maxCombo = p.combo;
     }
     // OFF mode plays forever but scores nothing.
-    if (app.gaugeMode == 3) {
+    if (app.gaugeMode == 2) {
         p.lastJudge = judge::name(r);
         p.lastJudgeMs = p.nowMs;
         p.counts[static_cast<int>(r)]++;
         return;
     }
 
-    // Easy softens the penalties, hard doubles them.
-    const float gainMul = (app.gaugeMode == 1) ? 1.6f : 1.0f;
-    const float lossMul = (app.gaugeMode == 1) ? 0.5f : ((app.gaugeMode == 2) ? 2.0f : 1.0f);
+    // LIFE holds a full bar and only breaks when it is empty; NORMAL starts low,
+    // climbs with every clean hit and passes only if it is at 80% at the end.
+    const bool groove = (app.gaugeMode == 1);
     switch (r) {
-        case judge::Result::Perfect: p.gauge += 0.10f * gainMul; break;
-        case judge::Result::Great: p.gauge += 0.04f * gainMul; break;
+        case judge::Result::Perfect: p.gauge += groove ? 0.16f : 0.10f; break;
+        case judge::Result::Great: p.gauge += groove ? 0.08f : 0.04f; break;
         case judge::Result::Good: break;
-        case judge::Result::Bad: p.gauge -= 0.50f * lossMul; break;
-        default: p.gauge -= 2.00f * lossMul; break;
+        case judge::Result::Bad: p.gauge -= groove ? 1.00f : 0.50f; break;
+        default: p.gauge -= groove ? 3.00f : 2.00f; break;
     }
     if (p.gauge > 100.0f) p.gauge = 100.0f;
     if (p.gauge < 0.0f) p.gauge = 0.0f;
@@ -1893,8 +1963,8 @@ void pressLane(App& app, int lane) {
         }
     }
 
-    // The easy gauge judges with the wider DJMAX style windows.
-    const judge::Windows windows = (app.gaugeMode == 1) ? judge::wideWindows() : g_windows;
+    // The chart declares its strictness in #RANK; the player never overrides it.
+    const judge::Windows windows = judge::windowsForRank(app.chart.rank);
     if (delta < -windows.bad) return;  // too early to count as a hit
     const judge::Result r = judge::classify(delta, windows);
     if (r == judge::Result::Poor) return;
@@ -1916,11 +1986,15 @@ void finishPlay(App& app) {
     app.result.maxCombo = p.maxCombo;
     app.result.accuracy = 100.0 * static_cast<double>(p.exScore) / (2.0 * static_cast<double>(total));
     if (app.result.accuracy > 100.0) app.result.accuracy = 100.0;
+    app.result.rank = p.chart.rank;
+    app.result.gauge = app.gaugeMode;
     app.result.failed = p.failed;
+    // The groove bar only passes at 80% or better when the song is over.
+    if (app.gaugeMode == 1 && p.gauge < 80.0f) app.result.failed = true;
 
     // Persist the best result for this chart (OFF mode never records one).
     bool improved = false;
-    if (app.gaugeMode != 3 && app.autoMode == 0) {
+    if (app.gaugeMode != 2 && app.autoMode == 0) {
         const std::string& path = p.chart.path;
         songdb::Score* existing = nullptr;
         for (songdb::Score& s : app.scores)
@@ -2000,7 +2074,7 @@ void updatePlay(App& app) {
     // A movie is authored against real time: #STOP freezes the chart and SCROLL
     // changes the note spacing, but neither may speed up, slow down or pause the
     // picture. The BGA always follows the audio clock, never the chart clock.
-    bga::update(app.bgaPlayer, p.wallMs);
+    if (app.bgaEnabled) bga::update(app.bgaPlayer, p.wallMs);
 
     // Every few seconds, say whether audio is actually being produced.
     if (p.nowMs > p.loggedMs + 3000.0) {
@@ -2039,7 +2113,7 @@ void updatePlay(App& app) {
             // Automatic lanes sound the key a touch early, so the frame the
             // judgement happens on does not push the note audibly late. Manual
             // lanes still wait for the miss window to close.
-            const double badWindow = (app.gaugeMode == 1) ? judge::wideWindows().bad : g_windows.bad;
+            const double badWindow = judge::windowsForRank(p.chart.rank).bad;
             const double fireAt = automatic ? n.timeMs - 8.0 : n.timeMs + badWindow;
             if (p.nowMs < fireAt) break;
             if (p.judged[index]) {
@@ -2180,9 +2254,21 @@ void drawField(App& app, int left, int laneBase, double nowMs) {
         drawRect(app.renderer, gx, gy, gaugeW, gh, 20, 24, 36, 200);
         const float g = p.gauge < 0.0f ? 0.0f : (p.gauge > 100.0f ? 100.0f : p.gauge);
         const int fill = static_cast<int>(gh * (g / 100.0f));
-        const Uint8 cr = g > 60.0f ? 120 : 255;
-        const Uint8 cg = g > 60.0f ? 220 : (g > 30.0f ? 200 : 120);
-        const Uint8 cb = g > 60.0f ? 255 : 120;
+        Uint8 cr = 0;
+        Uint8 cg = 0;
+        Uint8 cb = 0;
+        if (app.gaugeMode == 1) {
+            // The groove bar turns red once it is past the passing line.
+            if (g >= 80.0f) {
+                cr = 0xF2; cg = 0x3B; cb = 0x3B;
+            } else {
+                cr = 0x3B; cg = 0x8B; cb = 0xF2;
+            }
+        } else if (app.gaugeMode == 2) {
+            cr = 0x70; cg = 0x70; cb = 0x70;
+        } else {
+            cr = 0x00; cg = 0xEC; cb = 0xBD;
+        }
         drawRect(app.renderer, gx, gy + gh - fill, gaugeW, fill, cr, cg, cb);
     }
 
@@ -2537,7 +2623,10 @@ void renderPlay(App& app) {
 
     // EZ2DJ layout: the BGA (or the jacket, or the bundled clip) is the backdrop
     // for the whole screen, and every other element is drawn on top of it.
-    bga::drawCover(app.bgaPlayer, 0, 0, kWidth, kHeight);
+    // With the BGA switched off the play field keeps the jacket behind it, so the
+    // screen still has a backdrop instead of a black rectangle.
+    if (app.bgaEnabled) bga::drawCover(app.bgaPlayer, 0, 0, kWidth, kHeight);
+    else drawPlayJacket(app);
 
     bool doublePlay = false;
     for (const bms::Note& n : p.chart.notes)
@@ -2607,6 +2696,17 @@ void renderPlay(App& app) {
         SDL_SetTextureBlendMode(sk.explosion, SDL_BLENDMODE_BLEND);
     }
 
+    {
+        Uint8 jr = 0, jg = 0, jb = 0;
+        judgeColorOf(p.chart.rank, jr, jg, jb);
+        Uint8 gr = 0, gg = 0, gb = 0;
+        gaugeColorOf(app.gaugeMode, gr, gg, gb);
+        font::drawText(app.renderer, textX, hudY + 76, 1, judge::rankName(p.chart.rank), jr, jg, jb);
+        const char* bar = gaugeName(app.gaugeMode);
+        const int w = font::textWidth(judge::rankName(p.chart.rank), 1);
+        font::drawText(app.renderer, textX + w + 12, hudY + 76, 1, bar, gr, gg, gb);
+    }
+
     font::drawText(app.renderer, textX, hudY + 100, 1, "ACCURACY", 120, 170, 210);
     std::snprintf(line, sizeof line, "%.2f%%", accuracy);
     font::drawText(app.renderer, textX, hudY + 122, 1, line, 235, 240, 255);
@@ -2617,7 +2717,11 @@ void renderPlay(App& app) {
 
 void handleKey(App& app, SDL_Keycode key, int scancode) {
     if (key == SDLK_ESCAPE) {
-        if (app.screen == Screen::Play) stopPlay(app);
+        if (app.screen == Screen::Play && key == SDLK_v) {
+        toggleBga(app);
+        return;
+    }
+    if (app.screen == Screen::Play) stopPlay(app);
         else if (app.screen == Screen::Info)
             startBlackFade(app, static_cast<int>(Screen::List), kActionNone);
         else app.running = false;
@@ -2659,7 +2763,7 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
         else if (key == SDLK_LEFT) app.speedIdx = (app.speedIdx + 4) % 5;
         else if (key == SDLK_RIGHT) app.speedIdx = (app.speedIdx + 1) % 5;
         else if (key == SDLK_r) app.randomMode = (app.randomMode + 1) % 10;
-        else if (key == SDLK_g) app.gaugeMode = (app.gaugeMode + 1) % 4;
+        else if (key == SDLK_g) app.gaugeMode = (app.gaugeMode + 1) % 3;
         else if (key == SDLK_a) cycleAutoMode(app);
         else if (key == SDLK_b || key == SDLK_BACKSPACE)
             startBlackFade(app, static_cast<int>(Screen::List), kActionNone);
@@ -2705,6 +2809,8 @@ void releaseLane(App& app, int lane) {
     if (lane >= 0 && lane < bms::kLaneCount) app.play.laneHeld[lane] = false;
 }
 
+void toggleBga(App& app);
+
 void handlePadButton(App& app, Uint8 button) {
     app.lastButton = static_cast<int>(button);
 
@@ -2720,6 +2826,10 @@ void handlePadButton(App& app, Uint8 button) {
         }
         if (button == SDL_CONTROLLER_BUTTON_BACK) {
             app.play.autoplay = !app.play.autoplay;
+            return;
+        }
+        if (button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
+            toggleBga(app);
             return;
         }
         const int lane = laneForButton(app, button);
@@ -2812,7 +2922,7 @@ void handlePadButton(App& app, Uint8 button) {
         } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
             app.randomMode = (app.randomMode + 1) % 10;
         } else if (button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
-            app.gaugeMode = (app.gaugeMode + 1) % 4;
+            app.gaugeMode = (app.gaugeMode + 1) % 3;
         } else if (button == g_menu.back) {
             app.screen = Screen::List;
         }

@@ -16,16 +16,41 @@ struct Windows {
     double bad = 80.0;
 };
 
-// The easy gauge also widens the timing windows, in the spirit of DJMAX
-// Portable: a forgiving MAX band and a hit window over twice as wide as the
-// normal one, so a casual run still reads as playing rather than missing.
-inline Windows wideWindows() {
+// The two easy strictness levels share a forgiving window, the two hard ones
+// share a window a little tighter than normal, exactly as the chart declares.
+inline Windows easyWindows() {
     Windows w;
     w.perfect = 45.0;
     w.great = 90.0;
     w.good = 135.0;
     w.bad = 180.0;
     return w;
+}
+
+inline Windows hardWindows() {
+    Windows w;
+    w.perfect = 16.0;
+    w.great = 40.0;
+    w.good = 60.0;
+    w.bad = 74.0;
+    return w;
+}
+
+// #RANK: 0 VERY HARD, 1 HARD, 2 NORMAL, 3 EASY, 4 VERY EASY.
+inline Windows windowsForRank(int rank) {
+    if (rank >= 3) return easyWindows();
+    if (rank <= 1) return hardWindows();
+    return Windows();
+}
+
+inline const char* rankName(int rank) {
+    switch (rank) {
+        case 0: return "VERY HARD";
+        case 1: return "HARD";
+        case 3: return "EASY";
+        case 4: return "VERY EASY";
+        default: return "NORMAL";
+    }
 }
 
 // |deltaMs| is the distance between the key press and the note time.
