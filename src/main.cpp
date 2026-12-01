@@ -225,6 +225,7 @@ struct App {
         std::vector<wav::Sample> sounds;
         std::vector<size_t> queue;
         size_t cursor = 0;
+        bool finished = false;  // the session was built; stop stepping
         size_t failed = 0;
         double startedMs = 0.0;
         int laneCount = 8;
@@ -1345,6 +1346,7 @@ void cancelLoad(App& app) {
 
 // Decodes keysounds until the frame budget is gone, then reports progress.
 void stepLoad(App& app) {
+    if (app.loader.finished) return;
     App::Loader& l = app.loader;
     const Uint32 deadline = SDL_GetTicks() + 8;  // keep the frame responsive
     while (l.cursor < l.queue.size()) {
@@ -1457,6 +1459,7 @@ void stepLoad(App& app) {
     }
     app.play = std::move(s);
     app.playValid = true;
+    app.loader.finished = true;
     bga::load(app.bgaPlayer, app.play.chart);  // restart the BGA clock for the song
     startBlackFade(app, static_cast<int>(Screen::Play), kActionNone);
 }
@@ -2250,10 +2253,16 @@ void renderPlay(App& app) {
 void handleKey(App& app, SDL_Keycode key, int scancode) {
     if (key == SDLK_ESCAPE) {
         if (app.screen == Screen::Play) stopPlay(app);
-        else if (app.screen == Screen::Info) app.screen = Screen::List;
+        else if (app.screen == Screen::Info)
+            startBlackFade(app, static_cast<int>(Screen::List), kActionNone);
         else app.running = false;
         return;
     }
+
+    // Same rule as the pad: while a transition runs, or while the song is still
+    // loading, the visible screen is not the one that would receive the key.
+    if (app.screen == Screen::Loading || app.transition.phase != App::Transition::Phase::None)
+        return;
     if (app.screen == Screen::Play) {
         if (key == SDLK_TAB) {
             app.play.autoplay = !app.play.autoplay;
@@ -2333,6 +2342,11 @@ void releaseLane(App& app, int lane) {
 
 void handlePadButton(App& app, Uint8 button) {
     app.lastButton = static_cast<int>(button);
+
+    // A transition is mid-flight: the screen underneath is not the one the
+    // player is looking at, so swallow the press.
+    if (app.screen == Screen::Loading || app.transition.phase != App::Transition::Phase::None)
+        return;
 
     if (app.screen == Screen::Play) {
         if (button == SDL_CONTROLLER_BUTTON_START) {
