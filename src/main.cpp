@@ -1106,6 +1106,31 @@ int rankFor(double accuracy) {
     return 7;
 }
 
+// 7to5 and 5ONLY convert a seven key chart, so they are not offered while a
+// five key (or nine key) chart is selected: cycling skips them entirely rather
+// than showing an option that would do nothing.
+int maxAutoModeFor(const App& app) {
+    int lanes = 7;
+    if (app.chartCursor >= 0 && app.chartCursor < static_cast<int>(app.folderRows.size()))
+        lanes = app.folderRows[static_cast<size_t>(app.chartCursor)].lanes;
+    return (lanes == 7) ? 4 : 2;
+}
+
+void cycleAutoMode(App& app) {
+    const int limit = maxAutoModeFor(app);
+    for (int step = 0; step < 8; step++) {
+        app.autoMode = (app.autoMode + 1) % 5;
+        if (app.autoMode <= limit) return;
+    }
+    app.autoMode = 0;
+}
+
+// Called when the chart selection changes, so a mode that no longer applies is
+// dropped instead of silently carrying over.
+void clampAutoMode(App& app) {
+    if (app.autoMode > maxAutoModeFor(app)) app.autoMode = 0;
+}
+
 void renderInfo(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
     SDL_RenderClear(app.renderer);
@@ -1508,7 +1533,7 @@ void stepLoad(App& app) {
             s.laneHidden[8] = true;
         }
         s.autoOverlay = 2;
-    } else if (app.autoMode == 4) {
+    } else if (app.autoMode == 4 && s.laneCount == 8) {
         // 7to5 with the scratch playing itself: the sixth and seventh keys are
         // automated and the scratch joins them, leaving five keys to the player.
         if (s.laneCount == 8) {
@@ -2420,12 +2445,12 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
     if (app.screen == Screen::Info) {
         if (key == SDLK_RETURN || key == SDLK_SPACE)
             startBlackFade(app, -1, kActionBeginLoad);
-        else if (key == SDLK_y) app.autoMode = (app.autoMode + 1) % 5;
+        else if (key == SDLK_y) cycleAutoMode(app);
         else if (key == SDLK_LEFT) app.speedIdx = (app.speedIdx + 4) % 5;
         else if (key == SDLK_RIGHT) app.speedIdx = (app.speedIdx + 1) % 5;
         else if (key == SDLK_r) app.randomMode = (app.randomMode + 1) % 10;
         else if (key == SDLK_g) app.gaugeMode = (app.gaugeMode + 1) % 4;
-        else if (key == SDLK_a) app.autoMode = (app.autoMode + 1) % 5;
+        else if (key == SDLK_a) cycleAutoMode(app);
         else if (key == SDLK_b || key == SDLK_BACKSPACE)
             startBlackFade(app, static_cast<int>(Screen::List), kActionNone);
         return;
@@ -2456,7 +2481,7 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
             app.songCursor = (app.songCursor + 1) % static_cast<int>(app.songs.size());
         }
     } else if (key == SDLK_y) {
-        app.autoMode = (app.autoMode + 1) % 5;
+        cycleAutoMode(app);
     } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
         app.chartCursor = 0;
         startBlackFade(app, -1, kActionOpenChart);
@@ -2557,9 +2582,11 @@ void handlePadButton(App& app, Uint8 button) {
             startBlackFade(app, -1, kActionBeginLoad);
         } else if (button == SDL_CONTROLLER_BUTTON_DPAD_UP && charts > 0) {
             app.chartCursor = (app.chartCursor + charts - 1) % charts;
+            clampAutoMode(app);
             openChart(app);
         } else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN && charts > 0) {
             app.chartCursor = (app.chartCursor + 1) % charts;
+            clampAutoMode(app);
             openChart(app);
         } else if (button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) {
             app.speedIdx = (app.speedIdx + 4) % 5;
@@ -2567,7 +2594,7 @@ void handlePadButton(App& app, Uint8 button) {
             app.speedIdx = (app.speedIdx + 1) % 5;
         } else if (button == g_menu.keyConfig) {
             // Y toggles the assist line (GUIDE) here.
-            app.autoMode = (app.autoMode + 1) % 5;
+            cycleAutoMode(app);
 
         } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
             app.randomMode = (app.randomMode + 1) % 10;
@@ -2605,7 +2632,7 @@ void handlePadButton(App& app, Uint8 button) {
             app.songCursor = (app.songCursor + 1) % static_cast<int>(app.songs.size());
         }
     } else if (button == g_menu.assist) {
-        app.autoMode = (app.autoMode + 1) % 5;
+        cycleAutoMode(app);
     } else if (button == SDL_CONTROLLER_BUTTON_START) {
         // Plus opens the skin picker.
         refreshSkinNames(app);
