@@ -722,54 +722,13 @@ void groupSongs(std::vector<Entry> charts, std::vector<Song>& out) {
         }
     }
 
-    // A folder is one song with several difficulties. Modern files give every
-    // difficulty the same #TITLE, so the majority title wins outright; older
-    // ones fold the difficulty into the title ("... [SP NORMAL]"), and there the
-    // shared prefix is the song's name.
+    // A folder is one song. Its name is the song name, which is what the player
+    // sees in the list: no title surgery, no guessing from the chart headers.
     for (Song& song : out) {
-        std::map<std::string, int> counts;
-        for (const Entry& chart : song.charts)
-            if (!chart.title.empty()) counts[chart.title]++;
-
-        std::string majority;
-        int majorityCount = 0;
-        for (const auto& kv : counts) {
-            if (kv.second > majorityCount) {
-                majorityCount = kv.second;
-                majority = kv.first;
-            }
-        }
-
-        const int total = static_cast<int>(song.charts.size());
-        if (majorityCount * 2 >= total) {
-            song.title = majority;
-        } else {
-            std::string common;
-            bool first = true;
-            for (const Entry& chart : song.charts) {
-                if (chart.title.empty()) continue;
-                if (first) {
-                    common = chart.title;
-                    first = false;
-                    continue;
-                }
-                size_t n = 0;
-                while (n < common.size() && n < chart.title.size() &&
-                       common[n] == chart.title[n])
-                    n++;
-                common.resize(n);
-            }
-            while (!common.empty()) {
-                const char c = common.back();
-                if (c == ' ' || c == '-' || c == '[' || c == '(' || c == '~' || c == '_' ||
-                    c == '/') {
-                    common.pop_back();
-                    continue;
-                }
-                break;
-            }
-            song.title = common;
-        }
+        std::string name = song.folder;
+        const size_t slash = name.find_last_of('/');
+        if (slash != std::string::npos) name = name.substr(slash + 1);
+        song.title = name;
 
         for (const Entry& chart : song.charts) {
             if (song.artist.empty() && !chart.artist.empty()) song.artist = chart.artist;

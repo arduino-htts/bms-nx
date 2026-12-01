@@ -503,7 +503,15 @@ void updateListArtwork(App& app) {
 
     const bms::Song* song = currentSong(app);
     std::string wanted;
-    if (song && !song->charts.empty()) {
+    if (song) {
+        // A cover the player dropped into the folder always wins.
+        const std::string cover = song->folder + "/_bms_nx_cover.png";
+        if (FILE* probe = std::fopen(cover.c_str(), "rb")) {
+            std::fclose(probe);
+            wanted = cover;
+        }
+    }
+    if (wanted.empty() && song && !song->charts.empty()) {
         std::string err;
         bms::Chart probe;
         if (bms::parseFile(song->charts.front().path, probe, err) && !probe.stageFile.empty())

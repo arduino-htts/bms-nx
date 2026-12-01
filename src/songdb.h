@@ -13,7 +13,7 @@ namespace songdb {
 
 // Bump this whenever the way a song's name is derived changes: the cache stores
 // the derived titles, so an older file would keep showing the old names.
-constexpr int kCacheVersion = 3;
+constexpr int kCacheVersion = 4;
 
 struct Entry {
     std::string path;

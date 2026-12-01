@@ -344,7 +344,17 @@ void load(Player& player, const bms::Chart& chart) {
     player.current = nullptr;
     player.currentBmp = -1;
 
-    if (!chart.stageFile.empty()) {
+    // The player's own cover wins over #STAGEFILE, then the chart's jacket.
+    bool haveStage = false;
+    {
+        const std::string cover = chart.dir + "/_bms_nx_cover.png";
+        if (FILE* probe = std::fopen(cover.c_str(), "rb")) {
+            std::fclose(probe);
+            player.stage = loadTexture(player.renderer, cover);
+            haveStage = player.stage != nullptr;
+        }
+    }
+    if (!haveStage && !chart.stageFile.empty()) {
         const std::string path = resolveImage(chart, chart.stageFile);
         if (!path.empty() && !isVideoPath(path)) player.stage = loadTexture(player.renderer, path);
     }
