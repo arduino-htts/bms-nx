@@ -183,7 +183,6 @@ bool load(SDL_Renderer* renderer, const std::string& dir, Skin& out, std::string
         }
         return "";
     };
-    out.menuBgmPath = soundPath("sounds.menu_bgm", "menu_bgm.wav");
     out.cursorPath = soundPath("sounds.cursor", "cursor.wav");
     out.clearPath = soundPath("sounds.clear", "clear.wav");
     out.failPath = soundPath("sounds.fail", "fail.wav");

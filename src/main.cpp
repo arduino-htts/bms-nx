@@ -59,6 +59,10 @@ const char* kChartsRoot = "sdmc:/switch/bms-nx/BMS";
 const char* kChartsRoot = "BMS";
 #endif
 
+// Actions performed while the screen is black, so the switch itself is unseen.
+enum PendingAction { kActionNone = 0, kActionOpenChart = 1, kActionBackToList = 2,
+                     kActionReloadJacket = 3 };
+
 enum class Screen { List, Info, Play, Keys, Loading, Result, Scanning, Skins };
 
 // SDL reports controller *events* by position but names them by the printed
@@ -197,14 +201,12 @@ struct App {
     std::vector<songdb::Score> scores;
 
     // Skin sound cues.
-    wav::Sample menuBgm;
     wav::Sample cursorSnd;
     wav::Sample clearSnd;
     wav::Sample failSnd;
     wav::Sample gameoverSnd;
     bool clearLoop = false;
     bool failLoop = false;
-    double bgmEndMs = 0.0;      // when the looping menu track should restart
     double cueEndMs = 0.0;      // end of a looping clear/fail cue
     int lastCursorSound = -1;   // last row that played the cursor click
     bool cueLooping = false;
@@ -245,8 +247,8 @@ struct App {
         double phaseStart = 0.0;
         int targetScreen = -1;   // -1 leaves the current screen alone
         int banner = 0;          // 0 none, 1 clear, 2 fail, 3 new record
-        int kind = 0;            // 1 = plain fade, 2 = shutter (gates + banner)
-        bool waitForPlay = false;
+        int kind = 0;            // 1 = shutter, 2 = fade through black
+        int action = 0;          // what to do while the screen is covered
     } transition;
 
     // The play session is cleared before the screen leaves, so the renderer has
@@ -472,6 +474,11 @@ void renderKeys(App& app) {
 // Loads the jacket of whichever song is highlighted; parses one chart and only
 // when the selection actually moves.
 void updateListArtwork(App& app) {
+    // While the screen is fading out for a song change, keep the old artwork: the
+    // switch happens in applyPending(), at full black.
+    if (app.transition.action == kActionReloadJacket &&
+        app.transition.phase != App::Transition::Phase::None)
+        return;
     // Parsing a chart to find #STAGEFILE is not free, so only do it when the
     // selection actually moves; doing it per frame was why this screen felt
     // heavier than the detail screen.
@@ -593,7 +600,7 @@ void logLine(const char* fmt, ...) {
     }
 }
 
-constexpr const char* kSkinVersion = "18";
+constexpr const char* kSkinVersion = "19";
 
 // Copies the bundled skin to the SD card before anything reads it, otherwise the
 // first launch after a skin update loads the previous copy (and its sound paths,
@@ -716,88 +723,84 @@ void renderSkins(App& app) {
 constexpr double kGateInMs = 320.0;
 constexpr double kGateHoldMs = 700.0;
 constexpr double kGateOutMs = 320.0;
-constexpr double kFadeMs = 220.0;
+constexpr double kBlackMs = 180.0;
 
 double nowMs() { return static_cast<double>(SDL_GetTicks()); }
 
-double sampleMs(const wav::Sample& sample) {
-    return sample.frames > 0 ? 1000.0 * static_cast<double>(sample.frames) / 44100.0 : 0.0;
-}
-
-// The menu track loops for as long as the menus are up.
-void updateMenuBgm(App& app, bool wanted) {
-    const double len = sampleMs(app.menuBgm);
-    if (len <= 0.0) return;
-    const double now = nowMs();
-    if (!wanted) {
-        app.bgmEndMs = 0.0;
-        return;
-    }
-    if (app.bgmEndMs - 30.0 <= now) {
-        const bool first = app.bgmEndMs <= 0.0;
-        audio::trigger(&app.menuBgm, 1.0f, true);
-        app.bgmEndMs = now + len;
-        if (first) logLine("menu bgm: started, %.1f s", len / 1000.0);
-    }
-}
-
-// Clear/fail can be looped; gameover and the cursor click are one shots.
-void playCue(App& app, wav::Sample& sample, bool loop) {
-    app.cueSample = &sample;
-    app.cueLooping = loop && sampleMs(sample) > 0.0;
-    app.cueEndMs = app.cueLooping ? nowMs() + sampleMs(sample) : 0.0;
-    if (sampleMs(sample) <= 0.0) return;
-    audio::trigger(&sample, 1.0f, true);
-}
-
-void updateCue(App& app) {
-    if (!app.cueLooping || app.cueSample == nullptr || app.cueEndMs <= 0.0) return;
-    if (nowMs() < app.cueEndMs) return;
-    // Restart the very same cue, not whichever one happens to exist.
-    if (sampleMs(*app.cueSample) <= 0.0) {
-        app.cueLooping = false;
-        return;
-    }
-    audio::trigger(app.cueSample, 1.0f, true);
-    app.cueEndMs = nowMs() + sampleMs(*app.cueSample);
-}
-
-// Shutters plus banner: used for the end-of-song states and for leaving the
-// result screen, where the extra flourish is welcome.
+// Shutters with a banner: the end of a song, and leaving the result screen.
 void startShutter(App& app, int targetScreen, int banner) {
+    App::Transition& t = app.transition;
+    t.kind = 1;
+    t.phase = App::Transition::Phase::Out;
+    t.phaseStart = nowMs();
+    t.targetScreen = targetScreen;
+    t.banner = banner;
+    t.action = kActionNone;
+}
+
+// Fade out to black, perform the change, fade back in. This is the transition
+// for every ordinary screen change, including swapping the song artwork.
+void startBlackFade(App& app, int targetScreen, int action) {
+    App::Transition& t = app.transition;
+    t.kind = 2;
+    t.phase = App::Transition::Phase::Out;
+    t.phaseStart = nowMs();
+    t.targetScreen = targetScreen;
+    t.banner = 0;
+    t.action = action;
+}
+
+// Fade in from black without a fade out first (used when play begins).
+void fadeIn(App& app) {
     App::Transition& t = app.transition;
     t.kind = 2;
     t.phase = App::Transition::Phase::In;
     t.phaseStart = nowMs();
-    t.targetScreen = targetScreen;
-    t.banner = banner;
-    t.waitForPlay = false;
-}
-
-// Plain fade from black: the quiet transition for every other screen change.
-void fadeIn(App& app) {
-    App::Transition& t = app.transition;
-    t.kind = 1;
-    t.phase = App::Transition::Phase::In;
-    t.phaseStart = nowMs();
     t.targetScreen = -1;
     t.banner = 0;
-    t.waitForPlay = false;
+    t.action = kActionNone;
 }
 
 double gateProgress(const App& app) {
     const App::Transition& t = app.transition;
     const double age = nowMs() - t.phaseStart;
     switch (t.phase) {
-        case App::Transition::Phase::In:
-            return 1.0 - std::min(1.0, age / kGateInMs);
         case App::Transition::Phase::Out:
-            return std::min(1.0, age / kGateOutMs);
+            return std::min(1.0, age / kGateOutMs);  // closing
+        case App::Transition::Phase::In:
+            return 1.0 - std::min(1.0, age / kGateOutMs);
         case App::Transition::Phase::Hold:
-            return 0.0;
-        default:
             return 1.0;
+        default:
+            return 0.0;
     }
+}
+
+// 1 = fully black.
+double blackProgress(const App& app) {
+    const App::Transition& t = app.transition;
+    const double age = nowMs() - t.phaseStart;
+    switch (t.phase) {
+        case App::Transition::Phase::Out:
+            return std::min(1.0, age / kBlackMs);
+        case App::Transition::Phase::In:
+            return 1.0 - std::min(1.0, age / kBlackMs);
+        default:
+            return 0.0;
+    }
+}
+
+void applyPending(App& app) {
+    App::Transition& t = app.transition;
+    if (t.targetScreen >= 0) app.screen = static_cast<Screen>(t.targetScreen);
+    switch (t.action) {
+        case kActionOpenChart: openChart(app); break;
+        case kActionBackToList: app.screen = Screen::List; break;
+        case kActionReloadJacket: app.jacketSong = -1; break;  // reload at black
+        default: break;
+    }
+    t.action = kActionNone;
+    t.targetScreen = -1;
 }
 
 void updateTransition(App& app) {
@@ -805,44 +808,47 @@ void updateTransition(App& app) {
     if (t.phase == App::Transition::Phase::None) return;
     const double age = nowMs() - t.phaseStart;
 
-    if (t.kind == 1) {  // fade
-        if (t.phase == App::Transition::Phase::In && age >= kFadeMs)
+    if (t.kind == 2) {  // black fade
+        if (t.phase == App::Transition::Phase::Out && age >= kBlackMs) {
+            applyPending(app);
+            t.phase = App::Transition::Phase::In;
+            t.phaseStart = nowMs();
+        } else if (t.phase == App::Transition::Phase::In && age >= kBlackMs) {
             t.phase = App::Transition::Phase::None;
+        }
         return;
     }
 
-    if (t.phase == App::Transition::Phase::In && age >= kGateInMs) {
-        if (t.targetScreen >= 0) app.screen = static_cast<Screen>(t.targetScreen);
-        t.phase = (t.banner != 0) ? App::Transition::Phase::Hold : App::Transition::Phase::Out;
+    // Shutters.
+    if (t.phase == App::Transition::Phase::Out && age >= kGateOutMs) {
+        applyPending(app);
+        t.phase = (t.banner != 0) ? App::Transition::Phase::Hold : App::Transition::Phase::In;
         t.phaseStart = nowMs();
         return;
     }
     if (t.phase == App::Transition::Phase::Hold && age >= kGateHoldMs) {
-        t.phase = App::Transition::Phase::Out;
+        t.phase = App::Transition::Phase::In;
         t.phaseStart = nowMs();
         return;
     }
-    if (t.phase == App::Transition::Phase::Out && age >= kGateOutMs) {
+    if (t.phase == App::Transition::Phase::In && age >= kGateInMs) {
         t.phase = App::Transition::Phase::None;
         t.banner = 0;
     }
 }
 
 void renderTransition(App& app) {
-    const App::Transition& t = app.transition;
+    App::Transition& t = app.transition;
     if (t.phase == App::Transition::Phase::None) return;
 
-    if (t.kind == 1) {
-        // Fade in from black.
-        const double age = nowMs() - t.phaseStart;
-        const double k = std::min(1.0, age / kFadeMs);
-        const Uint8 alpha = static_cast<Uint8>(255.0 * (1.0 - k));
-        drawRect(app.renderer, 0, 0, kWidth, kHeight, 0, 0, 0, alpha);
+    if (t.kind == 2) {
+        const Uint8 alpha = static_cast<Uint8>(255.0 * blackProgress(app));
+        if (alpha > 0) drawRect(app.renderer, 0, 0, kWidth, kHeight, 0, 0, 0, alpha);
         return;
     }
 
-    const double p = gateProgress(app);  // 1 = open, 0 = closed
-    const int offset = static_cast<int>(p * kHeight);
+    const double closed = gateProgress(app);  // 1 = shut
+    const int offset = static_cast<int>((1.0 - closed) * kHeight);
 
     if (app.skin.loaded && app.skin.gateTop)
         skin::draw(app.renderer, app.skin.gateTop, skin::Rect{0, -offset, kWidth, kHeight});
@@ -853,7 +859,7 @@ void renderTransition(App& app) {
         drawRect(app.renderer, 0, offset, kWidth, kHeight, 8, 10, 18);
     }
 
-    if (t.banner != 0 && t.phase != App::Transition::Phase::In) {
+    if (t.banner != 0 && t.phase == App::Transition::Phase::Hold) {
         SDL_Texture* banner = nullptr;
         if (app.skin.loaded) {
             banner = (t.banner == 1) ? app.skin.clearText
@@ -874,7 +880,33 @@ void renderTransition(App& app) {
     }
 }
 
-// Scroll indicator: a track with a thumb sized by how much of the list is visible.
+double sampleMs(const wav::Sample& sample) {
+    return sample.frames > 0 ? 1000.0 * static_cast<double>(sample.frames) / 44100.0 : 0.0;
+}
+
+
+void playCue(App& app, wav::Sample& sample, bool loop) {
+    app.cueSample = &sample;
+    app.cueLooping = loop && sampleMs(sample) > 0.0;
+    app.cueEndMs = app.cueLooping ? nowMs() + sampleMs(sample) : 0.0;
+    if (sampleMs(sample) <= 0.0) return;
+    audio::trigger(&sample, 1.0f, true);
+}
+
+
+void updateCue(App& app) {
+    if (!app.cueLooping || app.cueSample == nullptr || app.cueEndMs <= 0.0) return;
+    if (nowMs() < app.cueEndMs) return;
+    // Restart the very same cue, not whichever one happens to exist.
+    if (sampleMs(*app.cueSample) <= 0.0) {
+        app.cueLooping = false;
+        return;
+    }
+    audio::trigger(app.cueSample, 1.0f, true);
+    app.cueEndMs = nowMs() + sampleMs(*app.cueSample);
+}
+
+
 void drawScrollBar(App& app, int cursor, int total) {
     if (!app.skin.loaded || total <= 1) return;
     const int x = app.skin.scrollX;
@@ -889,6 +921,8 @@ void drawScrollBar(App& app, int cursor, int total) {
     const int thumbY = y + static_cast<int>((h - thumbH) * ratio);
     drawRect(app.renderer, x, thumbY, w, thumbH, 120, 200, 255, 210);
 }
+
+
 
 void renderList(App& app) {
     SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
@@ -1477,7 +1511,10 @@ void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound) {
     const int lane = p.chart.notes[noteIndex].lane;
     if (lane >= 0 && lane < bms::kLaneCount) {
         // A miss produces no burst; the beam is driven by the buttons instead.
-        if (r != judge::Result::Poor && playSound) p.laneBurstMs[lane] = p.nowMs;
+        // The burst follows the judgement, not the sound: since the key sound is
+    // played by the press itself, gating this on `playSound` silenced every
+    // explosion in the game.
+    if (r != judge::Result::Poor) p.laneBurstMs[lane] = p.nowMs;
     }
 
     const bms::Note& n = p.chart.notes[noteIndex];
@@ -2230,8 +2267,7 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
         return;
     }
     if (app.screen == Screen::Result) {
-        app.screen = Screen::List;
-        fadeIn(app);
+        startBlackFade(app, static_cast<int>(Screen::List), kActionNone);
         return;
     }
     if (app.screen == Screen::Skins) {
@@ -2247,17 +2283,21 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
         return;
     }
     if (key == SDLK_UP) {
-        if (!app.songs.empty())
+        if (!app.songs.empty()) {
             app.songCursor = (app.songCursor + static_cast<int>(app.songs.size()) - 1) %
                              static_cast<int>(app.songs.size());
+            startBlackFade(app, -1, kActionReloadJacket);
+        }
     } else if (key == SDLK_DOWN) {
-        if (!app.songs.empty())
+        if (!app.songs.empty()) {
             app.songCursor = (app.songCursor + 1) % static_cast<int>(app.songs.size());
+            startBlackFade(app, -1, kActionReloadJacket);
+        }
     } else if (key == SDLK_y) {
         app.assistLine = !app.assistLine;
     } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
         app.chartCursor = 0;
-        openChart(app);
+        startBlackFade(app, -1, kActionOpenChart);
     } else if (key == SDLK_q) {
         app.running = false;
     }
@@ -2372,8 +2412,7 @@ void handlePadButton(App& app, Uint8 button) {
         return;
     }
     if (app.screen == Screen::Result) {
-        app.screen = Screen::List;
-        fadeIn(app);
+        startBlackFade(app, static_cast<int>(Screen::List), kActionNone);
         return;
     }
     if (app.screen == Screen::Skins) {
@@ -2385,17 +2424,21 @@ void handlePadButton(App& app, Uint8 button) {
         } else if (button == g_menu.confirm && count > 0) {
             applySkin(app, app.skinNames[static_cast<size_t>(app.skinCursor)]);
         } else if (button == g_menu.back) {
-            app.screen = Screen::List;
+            startBlackFade(app, static_cast<int>(Screen::List), kActionNone);
         }
         return;
     }
     if (button == SDL_CONTROLLER_BUTTON_DPAD_UP) {
-        if (!app.songs.empty())
+        if (!app.songs.empty()) {
             app.songCursor = (app.songCursor + static_cast<int>(app.songs.size()) - 1) %
                              static_cast<int>(app.songs.size());
+            startBlackFade(app, -1, kActionReloadJacket);
+        }
     } else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
-        if (!app.songs.empty())
+        if (!app.songs.empty()) {
             app.songCursor = (app.songCursor + 1) % static_cast<int>(app.songs.size());
+            startBlackFade(app, -1, kActionReloadJacket);
+        }
     } else if (button == g_menu.assist) {
         app.assistLine = !app.assistLine;
     } else if (button == SDL_CONTROLLER_BUTTON_START) {
@@ -2409,7 +2452,7 @@ void handlePadButton(App& app, Uint8 button) {
         app.screen = Screen::Keys;
     } else if (button == g_menu.confirm || button == SDL_CONTROLLER_BUTTON_A) {
         app.chartCursor = 0;
-        openChart(app);
+        startBlackFade(app, -1, kActionOpenChart);
     }
 }
 
@@ -2523,8 +2566,7 @@ bool init(App& app, const std::string& root) {
             logLine("sound: %s loaded, %d frames", path.c_str(), sample.frames);
         }
     };
-    logLine("skin: dir=%s menu_bgm='%s'", app.skin.dir.c_str(), app.skin.menuBgmPath.c_str());
-    loadCue(app.skin.menuBgmPath, app.menuBgm);
+    logLine("skin: dir=%s", app.skin.dir.c_str());
     loadCue(app.skin.cursorPath, app.cursorSnd);
     loadCue(app.skin.clearPath, app.clearSnd);
     loadCue(app.skin.failPath, app.failSnd);
@@ -2674,7 +2716,6 @@ int main(int argc, char** argv) {
         {
             const bool menuOpen = app.screen == Screen::List || app.screen == Screen::Info ||
                                   app.screen == Screen::Skins || app.screen == Screen::Result;
-            updateMenuBgm(app, menuOpen);
             updateCue(app);
 
             const int row = (app.screen == Screen::Info) ? app.chartCursor : app.songCursor;
