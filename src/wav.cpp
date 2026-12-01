@@ -107,8 +107,11 @@ bool decodeOgg(const std::string& path, Sample& out, std::string& error) {
     std::vector<int16_t> all;
     std::vector<int16_t> tmp(static_cast<size_t>(kChunk) * static_cast<size_t>(channels));
     for (;;) {
-        const int got = stb_vorbis_get_samples_short_interleaved(v, channels, tmp.data(),
-                                                                static_cast<int>(tmp.size()));
+        // The last argument is frames *per channel*, not the length of the buffer:
+        // passing the buffer size made stb_vorbis write channels times further than
+        // the vector, which corrupted the heap and swallowed whole keysounds.
+        const int got =
+            stb_vorbis_get_samples_short_interleaved(v, channels, tmp.data(), kChunk);
         if (got <= 0) break;
         all.insert(all.end(), tmp.begin(),
                    tmp.begin() + static_cast<size_t>(got) * static_cast<size_t>(channels));

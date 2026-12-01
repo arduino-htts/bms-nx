@@ -118,6 +118,18 @@ g++ -std=c++17 -O1 -Wall -Wextra -Werror -o tests/run \
 ./tests/run          # 113 checks
 ```
 
+Two helpers that run on a PC and use the same code as the console:
+
+`
+# decode one frame exactly the way the player does (program streams included)
+g++ -std=c++17 -O2 -I vendor -o mpgframe tools/mpgframe.cpp vendor/pl_mpeg_impl.c
+./mpgframe bga.mpg frame.ppm 60
+
+# decode a keysound the way the player does and report its length
+g++ -std=c++17 -O2 -I src -I vendor -o oggdump tools/oggdump.cpp src/wav.cpp vendor/stb_vorbis.c
+./oggdump kick.ogg
+`
+
 ## Result screen
 
 ![Result](docs/screenshots/result.jpg)

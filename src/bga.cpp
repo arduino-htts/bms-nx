@@ -36,8 +36,8 @@ SDL_Texture* loadTexture(SDL_Renderer* renderer, const std::string& path) {
 bool looksLikeMpeg2(const std::string& path) {
     FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return false;
-    unsigned char buffer[4096];
-    const size_t got = std::fread(buffer, 1, sizeof buffer, f);
+    std::vector<unsigned char> buffer(262144);
+    const size_t got = std::fread(buffer.data(), 1, buffer.size(), f);
     std::fclose(f);
 
     size_t seq = std::string::npos;
@@ -188,6 +188,25 @@ void stopVideo(Player& player) {
 // streams (it skips pack and PES headers), which covers the BMS files seen so far;
 // the demuxer is the fallback for files whose first frames are not where the
 // decoder expects them.
+// A program stream wraps the video in pack and PES headers; the bare video
+// decoder reads those bytes as picture data and produces garbage. Real libraries
+// are full of them, so the container is detected up front instead of guessing
+// from a failed decode.
+bool looksLikeProgramStream(const std::string& path) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    std::vector<unsigned char> buffer(65536);
+    const size_t got = std::fread(buffer.data(), 1, buffer.size(), f);
+    std::fclose(f);
+
+    for (size_t i = 0; i + 3 < got; i++) {
+        if (buffer[i] != 0 || buffer[i + 1] != 0 || buffer[i + 2] != 1) continue;
+        if (buffer[i + 3] == 0xBA) return true;  // pack header
+        if (buffer[i + 3] == 0xB3) return false; // sequence header came first
+    }
+    return false;
+}
+
 bool startVideo(Player& player, const std::string& path, double startMs) {
     stopVideo(player);
 
@@ -220,13 +239,19 @@ bool startVideo(Player& player, const std::string& path, double startMs) {
         return player.videoActive;
     };
 
+    // Program streams go straight to the demuxer: the bare decoder cannot skip
+    // pack headers and would paint noise.
+    const bool programStream = looksLikeProgramStream(path);
+
     // 1. Bare video decoder.
-    if (plm_buffer_t* buffer = plm_buffer_create_with_filename(path.c_str())) {
+    if (!programStream) {
+        if (plm_buffer_t* buffer = plm_buffer_create_with_filename(path.c_str())) {
         if (plm_video_t* video = plm_video_create_with_buffer(buffer, 1)) {
-            const int w = plm_video_get_width(video);
-            const int h = plm_video_get_height(video);
-            if (w > 0 && h > 0) return finish(video, 2, w, h);
-            plm_video_destroy(video);
+                const int w = plm_video_get_width(video);
+                const int h = plm_video_get_height(video);
+                if (w > 0 && h > 0) return finish(video, 2, w, h);
+                plm_video_destroy(video);
+            }
         }
     }
 
@@ -269,6 +294,26 @@ void pumpVideo(Player& player, double nowMs) {
         }
         return;
     }
+    // A stream may change resolution, and the frame width decides the row stride.
+    // Writing with a stale stride both sheared the picture and ran past the buffer.
+    if (static_cast<int>(latest->width) != player.videoWidth ||
+        static_cast<int>(latest->height) != player.videoHeight) {
+        SDL_DestroyTexture(player.videoTexture);
+        std::free(player.videoPixels);
+        player.videoWidth = static_cast<int>(latest->width);
+        player.videoHeight = static_cast<int>(latest->height);
+        player.videoTexture =
+            SDL_CreateTexture(player.renderer, SDL_PIXELFORMAT_RGBA32,
+                              SDL_TEXTUREACCESS_STREAMING, player.videoWidth, player.videoHeight);
+        player.videoPixels = static_cast<unsigned char*>(
+            std::malloc(static_cast<size_t>(player.videoWidth) * player.videoHeight * 4));
+        if (!player.videoTexture || !player.videoPixels) {
+            player.videoActive = false;
+            return;
+        }
+        std::printf("bga: video resized to %dx%d\n", player.videoWidth, player.videoHeight);
+    }
+
     player.videoPts = latest->time;
     plm_frame_to_rgba(latest, player.videoPixels, player.videoWidth * 4);
     SDL_UpdateTexture(player.videoTexture, nullptr, player.videoPixels, player.videoWidth * 4);
