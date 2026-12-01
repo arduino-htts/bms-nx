@@ -150,7 +150,7 @@ namespace BmsOptimizer
         {
             Text = "bms-nx library optimizer";
             Width = 940;
-            Height = 660;
+            Height = 700;
             MinimumSize = new Size(820, 600);
             StartPosition = FormStartPosition.CenterScreen;
 
@@ -303,7 +303,8 @@ namespace BmsOptimizer
 
             Button oneClick = new Button();
             oneClick.Text = "One-click BGA: 25 fps, 480p, MPEG-1, no audio, delete sources";
-            oneClick.SetBounds(12, 212, 470, 32);
+            oneClick.SetBounds(12, 578, 902, 34);
+            oneClick.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             oneClick.Click += delegate { OneClickBga(); };
             Controls.Add(oneClick);
 
@@ -328,7 +329,7 @@ namespace BmsOptimizer
             _log.Multiline = true;
             _log.ScrollBars = ScrollBars.Vertical;
             _log.ReadOnly = true;
-            _log.SetBounds(12, 316, 902, 296);
+            _log.SetBounds(12, 316, 902, 250);
             _log.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             _log.BackColor = Color.FromArgb(16, 18, 24);
             _log.ForeColor = Color.Gainsboro;
