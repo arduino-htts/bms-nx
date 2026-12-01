@@ -2734,10 +2734,10 @@ void renderPlay(App& app) {
         judgeColorOf(p.chart.rank, jr, jg, jb);
         Uint8 gr = 0, gg = 0, gb = 0;
         gaugeColorOf(app.gaugeMode, gr, gg, gb);
-        font::drawText(app.renderer, textX, hudY + 76, 1, judge::rankName(p.chart.rank), jr, jg, jb);
+        font::drawText(app.renderer, textX, hudY + 54, 1, judge::rankName(p.chart.rank), jr, jg, jb);
         const char* bar = gaugeName(app.gaugeMode);
         const int w = font::textWidth(judge::rankName(p.chart.rank), 1);
-        font::drawText(app.renderer, textX + w + 12, hudY + 76, 1, bar, gr, gg, gb);
+        font::drawText(app.renderer, textX + w + 12, hudY + 54, 1, bar, gr, gg, gb);
     }
 
     font::drawText(app.renderer, textX, hudY + 100, 1, "ACCURACY", 120, 170, 210);
