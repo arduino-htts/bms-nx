@@ -10,6 +10,7 @@
 #include <direct.h>
 #else
 #include <sys/stat.h>
+#include <unistd.h>   // rmdir, used by the scan test
 #endif
 #include <string>
 #include <vector>
