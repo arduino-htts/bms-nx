@@ -134,6 +134,8 @@ struct PlaySession {
     bool laneAuto[bms::kLaneCount] = {false};
     bool laneHidden[bms::kLaneCount] = {false};
     int autoOverlay = 0;  // 1 "AUTO PLAY" band, 2 "AUTO" down the scratch lane
+    int autoHits = 0;     // notes judged automatically
+    int autoSounds = 0;   // keysounds started by those judgements
 
     // Integrated scroll: distance travelled is the integral of the speed factor,
     // so a SC change bends the note spacing without touching the timing.
@@ -1573,6 +1575,18 @@ void stepLoad(App& app) {
         keymap::setLayout(app.keys, 5);
     }
 
+    {
+        int bgm = 0;
+        int laneNotes[16] = {0};
+        for (const bms::Note& note : s.chart.notes) {
+            if (note.lane < 0) bgm++;
+            else if (note.lane < 16) laneNotes[note.lane]++;
+        }
+        logLine("play: notes=%d bgm=%d lanes=%d/%d/%d/%d/%d/%d/%d/%d/%d auto=%d laneCount=%d",
+                static_cast<int>(s.chart.notes.size()), bgm, laneNotes[0], laneNotes[1],
+                laneNotes[2], laneNotes[3], laneNotes[4], laneNotes[5], laneNotes[6],
+                laneNotes[7], laneNotes[8], app.autoMode, s.laneCount);
+    }
     logLine("play: %d keysounds loaded, %d failed, %d unique files, %.1f ms",
             static_cast<int>(l.queue.size() - l.failed), static_cast<int>(l.failed),
             static_cast<int>(l.decoded.size()),
@@ -1639,9 +1653,13 @@ void applyJudge(App& app, size_t noteIndex, judge::Result r, bool playSound, boo
         }
         const bms::Note& note = p.chart.notes[noteIndex];
         if (noteIndex < p.soundPlayed.size()) p.soundPlayed[noteIndex] = 1;
+        p.autoHits++;
         if (note.wav > 0 && static_cast<size_t>(note.wav) < p.sounds.size()) {
             const wav::Sample& sample = p.sounds[static_cast<size_t>(note.wav)];
-            if (sample.frames > 0) audio::trigger(&sample, 1.0f, false, note.wav);
+            if (sample.frames > 0) {
+                audio::trigger(&sample, 1.0f, false, note.wav);
+                p.autoSounds++;
+            }
         }
         return;
     }
@@ -1790,6 +1808,9 @@ void finishPlay(App& app) {
         songdb::saveScores(app.scorePath, app.scores);
     }
 
+    logLine("play: auto hits=%d sounds=%d notes=%d soundsLoaded=%d audio=%s", p.autoHits,
+            p.autoSounds, static_cast<int>(p.chart.notes.size()),
+            static_cast<int>(p.sounds.size()), audio::positionMs() >= 0.0 ? "on" : "off");
     std::printf("play: finished  score=%d  pg=%d gr=%d gd=%d bd=%d pr=%d\n", p.exScore,
                 p.counts[0], p.counts[1], p.counts[2], p.counts[3], p.counts[4]);
     audio::stopAll();

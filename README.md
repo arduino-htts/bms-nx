@@ -125,6 +125,10 @@ Two helpers that run on a PC and use the same code as the console:
 g++ -std=c++17 -O2 -I vendor -o mpgframe tools/mpgframe.cpp vendor/pl_mpeg_impl.c
 ./mpgframe bga.mpg frame.ppm 60
 
+# simulate the automatic lane pass over a chart and report how many notes it fires
+g++ -std=c++17 -O2 -I src -o autosim tools/autosim.cpp src/bms.cpp src/encoding.cpp
+./autosim chart.bms
+
 # decode a keysound the way the player does and report its length
 g++ -std=c++17 -O2 -I src -I vendor -o oggdump tools/oggdump.cpp src/wav.cpp vendor/stb_vorbis.c
 ./oggdump kick.ogg
