@@ -242,7 +242,8 @@ struct App {
     bool preAutoplay = false;  // chosen before a run starts
     bool assistLine = true;    // EZ2 assist line (the note_glow texture)
     // 0 off, 1 AUTO (everything plays itself), 2 A-SCR (scratch only),
-    // 3 7to5 (a seven key chart played on the five key layout).
+    // 3 7to5 (a seven key chart on the five key interface), 4 5ONLY (7to5 plus
+    // the scratch playing itself).
     int autoMode = 0;
     int fieldPos = 1;          // 0 left, 1 center, 2 right (ignored by a skin)
     std::string keymapPath;
@@ -1179,6 +1180,7 @@ void renderInfo(App& app) {
     if (app.autoMode == 1) autoText = "AUTO";
     else if (app.autoMode == 2) autoText = "A-SCR";
     else if (app.autoMode == 3) autoText = "7to5";
+    else if (app.autoMode == 4) autoText = "5ONLY";
 
     const char* effect = effectShortName(app.randomMode);
     const char* gauge = (app.gaugeMode == 1) ? "EZ"
@@ -1505,6 +1507,19 @@ void stepLoad(App& app) {
             s.laneAuto[8] = true;
             s.laneHidden[8] = true;
         }
+        s.autoOverlay = 2;
+    } else if (app.autoMode == 4) {
+        // 7to5 with the scratch playing itself: the sixth and seventh keys are
+        // automated and the scratch joins them, leaving five keys to the player.
+        if (s.laneCount == 8) {
+            s.laneAuto[6] = true;
+            s.laneAuto[7] = true;
+            s.laneHidden[6] = true;
+            s.laneHidden[7] = true;
+            s.laneCount = 6;
+        }
+        s.laneAuto[0] = true;
+        s.laneHidden[0] = true;
         s.autoOverlay = 2;
     } else if (app.autoMode == 3 && s.laneCount == 8) {
         // Seven key chart on the five key interface: the sixth and seventh keys
@@ -2405,12 +2420,12 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
     if (app.screen == Screen::Info) {
         if (key == SDLK_RETURN || key == SDLK_SPACE)
             startBlackFade(app, -1, kActionBeginLoad);
-        else if (key == SDLK_y) app.autoMode = (app.autoMode + 1) % 4;
+        else if (key == SDLK_y) app.autoMode = (app.autoMode + 1) % 5;
         else if (key == SDLK_LEFT) app.speedIdx = (app.speedIdx + 4) % 5;
         else if (key == SDLK_RIGHT) app.speedIdx = (app.speedIdx + 1) % 5;
         else if (key == SDLK_r) app.randomMode = (app.randomMode + 1) % 10;
         else if (key == SDLK_g) app.gaugeMode = (app.gaugeMode + 1) % 4;
-        else if (key == SDLK_a) app.autoMode = (app.autoMode + 1) % 4;
+        else if (key == SDLK_a) app.autoMode = (app.autoMode + 1) % 5;
         else if (key == SDLK_b || key == SDLK_BACKSPACE)
             startBlackFade(app, static_cast<int>(Screen::List), kActionNone);
         return;
@@ -2441,7 +2456,7 @@ void handleKey(App& app, SDL_Keycode key, int scancode) {
             app.songCursor = (app.songCursor + 1) % static_cast<int>(app.songs.size());
         }
     } else if (key == SDLK_y) {
-        app.autoMode = (app.autoMode + 1) % 4;
+        app.autoMode = (app.autoMode + 1) % 5;
     } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
         app.chartCursor = 0;
         startBlackFade(app, -1, kActionOpenChart);
@@ -2552,7 +2567,7 @@ void handlePadButton(App& app, Uint8 button) {
             app.speedIdx = (app.speedIdx + 1) % 5;
         } else if (button == g_menu.keyConfig) {
             // Y toggles the assist line (GUIDE) here.
-            app.autoMode = (app.autoMode + 1) % 4;
+            app.autoMode = (app.autoMode + 1) % 5;
 
         } else if (button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
             app.randomMode = (app.randomMode + 1) % 10;
@@ -2590,7 +2605,7 @@ void handlePadButton(App& app, Uint8 button) {
             app.songCursor = (app.songCursor + 1) % static_cast<int>(app.songs.size());
         }
     } else if (button == g_menu.assist) {
-        app.autoMode = (app.autoMode + 1) % 4;
+        app.autoMode = (app.autoMode + 1) % 5;
     } else if (button == SDL_CONTROLLER_BUTTON_START) {
         // Plus opens the skin picker.
         refreshSkinNames(app);

@@ -42,8 +42,9 @@ The five boxes along the bottom of the difficulty screen are its options:
 * **SPEED** – 1.0× to 3.0× scroll
 * **AUTO** – `OFF`, `AUTO` (everything plays itself, nothing scores), `A-SCR`
   (only the scratch plays itself, its notes hidden behind the word AUTO written
-  down that lane) and `7to5` (a seven key chart on the five key interface, the
-  sixth and seventh keys played for you)
+  down that lane), `7to5` (a seven key chart on the five key interface, the sixth
+  and seventh keys played for you) and `5ONLY` (the same, with the scratch playing
+  itself too)
 * **EFFECT** – `OFF`, `MIR`, `RAN`, `SRAN`, `FAD1/2/E` and `FOG1/2/3`
 * **GAUGE** – `NM`, `EZ`, `HD`, `OFF` (never fails, never scores)
 * **difficulty name and level**, the digits tinted by `#DIFFICULTY`
