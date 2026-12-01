@@ -2504,6 +2504,12 @@ bool init(App& app, const std::string& root) {
         }
     }
 
+    // The mixer has to exist before the menus, because the skin's music plays
+    // there: it used to be opened only when a song started, so every menu sound
+    // was dropped on the floor.
+    if (!audio::init()) logLine("audio: device failed to open at startup");
+    else logLine("audio: device open at startup");
+
     // Skin sounds: missing files simply leave the sample empty.
     auto loadCue = [&](const std::string& path, wav::Sample& sample) {
         if (path.empty()) {
