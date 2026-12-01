@@ -42,7 +42,6 @@ struct Skin {
     // (the default: a BMS movie is authored to begin where the chart shows it).
     int bgaSyncMode = 1;
     int bgaOffsetMs = 0;
-    bool bgaClockReal = false;  // follow the audio clock instead of the chart clock
     // Scroll indicator drawn on the list and detail screens.
     int scrollX = 1244;
     int scrollY = 110;

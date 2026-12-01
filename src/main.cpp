@@ -640,7 +640,7 @@ void logLine(const char* fmt, ...) {
     }
 }
 
-constexpr const char* kSkinVersion = "24";
+constexpr const char* kSkinVersion = "25";
 
 // Copies the bundled skin to the SD card before anything reads it, otherwise the
 // first launch after a skin update loads the previous copy (and its sound paths,
@@ -1997,9 +1997,10 @@ void updatePlay(App& app) {
         finishPlay(app);
         return;
     }
-    // A movie is usually authored against real time, so it can follow the audio
-    // clock even while a #STOP freezes the chart.
-    bga::update(app.bgaPlayer, app.skin.bgaClockReal ? p.wallMs : p.nowMs);
+    // A movie is authored against real time: #STOP freezes the chart and SCROLL
+    // changes the note spacing, but neither may speed up, slow down or pause the
+    // picture. The BGA always follows the audio clock, never the chart clock.
+    bga::update(app.bgaPlayer, p.wallMs);
 
     // Every few seconds, say whether audio is actually being produced.
     if (p.nowMs > p.loggedMs + 3000.0) {
